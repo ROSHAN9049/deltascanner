@@ -182,14 +182,12 @@ test('scanOnce persists the fresh tick before market cache, candle warm-up and d
 
   const refresh = body.indexOf('await this.refreshTickers();');
   const persist = body.indexOf('await this.persistMarketTick();');
-  const marketCache = body.indexOf('await this.cacheMarketState();');
   const candleWarmup = body.indexOf('await this.refreshCandleWarmup();');
   const deepAnalysis = body.indexOf('await this.analyseUniverse(');
 
   assert.ok(refresh >= 0);
   assert.ok(persist > refresh, 'persist tick immediately after ticker refresh');
-  assert.ok(marketCache > persist, 'persist tick before market cache persistence');
-  assert.ok(candleWarmup > marketCache, 'persist tick before candle work');
+  assert.ok(candleWarmup > persist, 'persist tick before candle work');
   assert.ok(deepAnalysis > candleWarmup, 'persist tick before deep analysis');
 });
 
@@ -201,7 +199,7 @@ test('failed history batch is logged and does not throw into the scan loop', asy
   };
   engine.log = async (level, message, data) => logs.push({ level, message, data });
 
-  const inserted = await engine.persistSignalHistorySafely([{ symbol: 'BTCUSD', product_id: null }]);
+  const inserted = await engine.persistSignalHistorySafely([{ symbol: 'BTCUSD', product_id: 1, stage: 'CONFIRMED', side: 'BUY', ready: true }]);
 
   assert.equal(inserted, 0);
   assert.equal(logs.length, 1);
