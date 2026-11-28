@@ -110,19 +110,6 @@ async function closeKeepAliveServer() {
   await new Promise(resolve => keepAliveServer.close(() => resolve()));
 }
 
-async function getOutboundIp() {
-  try {
-    const response = await fetch('https://api.ipify.org?format=json', {
-      headers: { 'User-Agent': 'DealDost-Delta-Preflight/2.0' }
-    });
-    if (!response.ok) return 'unavailable';
-    const data = await response.json();
-    return String(data.ip || 'unavailable');
-  } catch {
-    return 'unavailable';
-  }
-}
-
 async function verifyDeltaTestnetPrivateApi(reason = 'startup') {
   if (privateApiProbeInFlight) return privateApiProbeInFlight;
   privateApiProbeInFlight = (async () => {
@@ -185,7 +172,6 @@ async function verifyDeltaTestnetPrivateApi(reason = 'startup') {
         retryMs: DELTA_TESTNET_PRIVATE_API_RETRY_MS
       }).catch(() => {});
       if (message.includes('ip_not_whitelisted_for_api_key')) {
-        console.error('[DeltaScanner] Railway outbound public IP:', await getOutboundIp());
       }
       return false;
     } finally {
@@ -234,7 +220,6 @@ async function startupPreflight() {
       console.error('[DeltaScanner] Could not persist startup preflight error:', String(logError?.message || logError));
     });
     if (message.includes('ip_not_whitelisted_for_api_key')) {
-      console.error('[DeltaScanner] Railway outbound public IP:', await getOutboundIp());
     }
     return false;
   }
@@ -461,47 +446,6 @@ if (CONFIG.deltaExecutionMode === 'testnet') {
     });
   }, DELTA_TESTNET_PRIVATE_API_RETRY_MS);
   privateApiRetryTimer.unref?.();
-}
-
-async function runTradetronSelfTest() {
-  if (CONFIG.deltaExecutionMode === 'testnet') return;
-  if (String(process.env.TRADETRON_SELF_TEST || '').toLowerCase() !== 'true') return;
-  if (!CONFIG.tradetronBridgeEnabled || !engine.tradetron.isConfigured()) {
-    throw new Error('Tradetron self-test requires bridge enabled and a configured auth token');
-  }
-  const tickers = await engine.adapter.tickers();
-  const btc = (Array.isArray(tickers) ? tickers : []).find(x => String(x.symbol || '').toUpperCase() === 'BTCUSD');
-  const price = Number(btc?.mark_price || btc?.close || 0);
-  if (!Number.isFinite(price) || price <= 0) throw new Error('BTCUSD public price unavailable for self-test');
-  const sl = price * 0.99;
-  const tp = price * 1.025;
-  const result = await engine.tradetron.emitEntry({
-    symbol: 'BTCUSD',
-    side: 'BUY',
-    qty: 1,
-    entryPrice: price,
-    sl,
-    tp,
-    executionId: 'TT-SELFTEST-BTCUSD'
-  });
-  console.log('[DeltaScanner] Tradetron self-test result:', JSON.stringify({
-    ok: result.ok,
-    symbol: result.symbol,
-    side: result.side,
-    qty: result.qty,
-    triggerKey: result.triggerKey,
-    responses: result.responses?.map(x => ({ key: x.key, ok: x.ok, skipped: x.skipped }))
-  }));
-}
-
-try {
-  await runTradetronSelfTest();
-} catch (error) {
-  const details = processErrorDetails(error);
-  console.warn('[DeltaScanner] Optional Tradetron self-test failed; worker startup will continue without the test signal:', details.stack || details.message);
-  await log('WARN', 'Optional Tradetron self-test failed; worker continues without test signal', details).catch(logError => {
-    console.error('[DeltaScanner] Could not persist self-test warning:', String(logError?.message || logError));
-  });
 }
 
 // Fetch the global BTC hourly regime data immediately, then refresh it hourly.
