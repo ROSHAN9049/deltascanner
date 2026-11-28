@@ -14,7 +14,6 @@ import { screenGridMarket } from '../shared/grid-market-screener.js';
 import { selectActionableSignalRows, selectChangedSignalRows, marketMetadataFingerprint } from './minimal-persistence-policy.mjs';
 
 import { CANDLE_WARMUP_BATCH_SIZE, CANDLE_WARMUP_RETRY_MS, CANDLE_TESTNET_WARMUP_BATCH_SIZE, CANDLE_TESTNET_WARMUP_CONCURRENCY, CANDLE_TESTNET_WARMUP_RETRY_MS, planCandleWarmup } from './candle-warmup.mjs';
-import { shouldWriteMarketCache } from './market-cache-policy.mjs';
 import { MIN_RAW_CANDLES_FOR_ATR, mergeCandleUpdate, normalizeCandleBatch, normalizeEpochSeconds, candleMaxAgeIntervals } from './candle-normalization.mjs';
 import { detectAtrSpike, replaceOutlierCandleWithPrevious } from './atr-spike-guard.mjs';
 import { shouldEmitThrottledLog, websocketReconnectDelay, WS_ERROR_LOG_COOLDOWN_MS } from './ws-resilience.mjs';
@@ -4492,9 +4491,10 @@ export class DeltaEngine {
       const key = symbol.endsWith('USD') ? symbol.slice(0, -3) : symbol;
       item.options = byUnderlying.get(key) || {};
     }
-    const changedSignalCacheRows = selectChangedSignalRows(signalCacheRows, this.signalCacheFingerprints);
+    const changedSignalCacheRows = selectChangedSignalRows(signalCacheRows, new Map(this.signalCacheFingerprints));
     if (changedSignalCacheRows.length) {
       await db.upsertMany('dd_signal_cache', changedSignalCacheRows, 'cache_key');
+      selectChangedSignalRows(changedSignalCacheRows, this.signalCacheFingerprints);
     }
     // Notification-only side effect remains fed by the complete in-memory scan.
     void this.telegramSignalAlerts.observe(signalCacheRows).catch(error => {
@@ -4591,10 +4591,11 @@ export class DeltaEngine {
         maxRiskPerSpread: s.maxRiskPerSpread ?? null
       }
     }));
-    const changedOptionCacheRows = selectChangedSignalRows(optionCacheRows, this.signalCacheFingerprints);
+    const changedOptionCacheRows = selectChangedSignalRows(optionCacheRows, new Map(this.signalCacheFingerprints));
     try {
       if (changedOptionCacheRows.length) {
         await db.upsertMany('dd_option_cache', changedOptionCacheRows, 'cache_key');
+        selectChangedSignalRows(changedOptionCacheRows, this.signalCacheFingerprints);
       }
       await this.log('INFO', 'Options actionable-signal cache updated only on state transition', {
         candidateRows: changedOptionCacheRows.length,
