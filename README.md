@@ -5,7 +5,7 @@ Production-market perpetual futures scanner and Node worker using Delta Exchange
 ## Architecture and runtime
 
 - **Frontend:** static Vite application; it calls the API service through `VITE_API_BASE_URL`.
-- **API:** `node server/hostless-api.mjs` (also exposed as `npm run start:api`). Keep this entry point until a separately reviewed rename updates all runtime commands.
+- **API:** start with `npm run start:api`; this uses the existing Node API entry point and avoids a platform-specific runtime requirement. The legacy source filename is intentionally retained for compatibility.
 - **Worker:** `node worker/index.mjs`; runs as a separate long-lived background service.
 - **Database:** Supabase PostgreSQL; schema changes are reviewed migrations, not hosting setup side effects.
 - **Strategies retained:** Momentum, Scalping, Options Buy, Options Sell, and Futures Grid. Strategy analysis, execution permission, and exchange order placement remain separate controls.
