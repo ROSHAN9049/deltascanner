@@ -4827,7 +4827,8 @@ export class DeltaEngine {
             orderId: result?.order?.id ?? result?.shortOrder?.id ?? null,
             hedgeOrderId: result?.hedgeOrder?.id ?? result?.hedge_order_id ?? null,
             status: result?.state || result?.status || 'UNKNOWN',
-            positionVerification: result?.positionVerification ?? null
+            positionVerification: result?.positionVerification ?? null,
+            tradeSuccess: result?.success === true
           }).catch(() => {});
         return result?.success === true;
       } catch (error) {
