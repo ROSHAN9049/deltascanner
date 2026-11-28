@@ -372,6 +372,7 @@ export class DeltaEngine {
     this.lastSignals = [];
     this.lastOptionSignals = [];
     this.signalCacheFingerprints = new Map();
+    this.optionCacheFingerprints = new Map();
     this.marketCacheFingerprints = new Map();
     this.optionTickerMap = new Map();
     this.optionsRegimeCandleCache = new Map();
@@ -4597,17 +4598,17 @@ export class DeltaEngine {
         maxRiskPerSpread: s.maxRiskPerSpread ?? null
       }
     }));
-    const inactiveOptionCacheKeys = selectInactiveSignalCacheKeys(optionCacheRows, this.signalCacheFingerprints);
+    const inactiveOptionCacheKeys = selectInactiveSignalCacheKeys(optionCacheRows, this.optionCacheFingerprints);
     for (const key of inactiveOptionCacheKeys) {
       await db.remove('dd_option_cache', 'cache_key=eq.' + encodeURIComponent(key)).catch(error => {
         console.warn('[OptionsCache] Could not clear inactive cache row:', safeMaintenanceError(error));
       });
     }
-    const changedOptionCacheRows = selectChangedSignalRows(optionCacheRows, new Map(this.signalCacheFingerprints));
+    const changedOptionCacheRows = selectChangedSignalRows(optionCacheRows, new Map(this.optionCacheFingerprints));
     try {
       if (changedOptionCacheRows.length) {
         await db.upsertMany('dd_option_cache', changedOptionCacheRows, 'cache_key');
-        selectChangedSignalRows(changedOptionCacheRows, this.signalCacheFingerprints);
+        selectChangedSignalRows(changedOptionCacheRows, this.optionCacheFingerprints);
       }
       await this.log('INFO', 'Options actionable-signal cache updated only on state transition', {
         candidateRows: changedOptionCacheRows.length,
