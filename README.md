@@ -2,6 +2,16 @@
 
 Production-market perpetual futures scanner and Node worker using Delta Exchange India's v2 API. Public scanner market data remains separate from execution. Direct Delta orders are allowed only through an explicitly enabled Demo/Testnet executor; live production order placement is hard-locked. When direct Testnet execution is disabled, the existing Tradetron signal bridge remains available.
 
+## Architecture and runtime
+
+- **Frontend:** static Vite application; it calls the API service through `VITE_API_BASE_URL`.
+- **API:** `node server/hostless-api.mjs` (also exposed as `npm run start:api`). Keep this entry point until a separately reviewed rename updates all runtime commands.
+- **Worker:** `node worker/index.mjs`; runs as a separate long-lived background service.
+- **Database:** Supabase PostgreSQL; schema changes are reviewed migrations, not hosting setup side effects.
+- **Strategies retained:** Momentum, Scalping, Options Buy, Options Sell, and Futures Grid. Strategy analysis, execution permission, and exchange order placement remain separate controls.
+
+Use Node.js 22+ and configure each service with only the environment variables it needs. Do not expose service-role keys, engine secrets, or exchange credentials to the frontend.
+
 ## Required environment
 DELTA_ENVIRONMENT=SIGNAL_ONLY
 DELTA_EXECUTION_MODE=disabled (or explicitly testnet for Demo testing; live is rejected)
@@ -19,8 +29,8 @@ The production Delta public market API remains the read-only scanner feed in SIG
 ## Database
 Run db/schema.sql against a dedicated Supabase/Postgres trading database. Do not reuse an unrelated website database.
 
-## Worker service (Hostless)
-Run the standalone Node 22+ worker in the Hostless service with this start command:
+## Worker service (background service)
+Run the standalone Node 22+ worker in the application service with this start command:
 node worker/index.mjs
 
 The browser is monitor/control only. Production market-data calls are server-side in the worker and protected by the database lease. Tradetron owns any simulated/live execution.
@@ -79,9 +89,9 @@ The scanner has an inbound endpoint for activity events, if a supported sender/r
 
 `/api/tradetron/webhook`
 
-Set `TRADETRON_WEBHOOK_SECRET` as a **sensitive Production environment variable in the Vercel `deltascanner` project** (this path is a Vercel serverless function, not a worker endpoint), then redeploy the Vercel project. Configure the sender to provide the same secret as `Authorization: Bearer <secret>` or `x-tradetron-webhook-secret: <secret>`; the `?secret=<secret>` fallback should only be used if the sender cannot set headers. Never put the secret in source control.
+Set `TRADETRON_WEBHOOK_SECRET` as a **sensitive Production environment variable in the API service private runtime environment** (this path is a API service route, not a worker endpoint), then redeploy the hosting provider project. Configure the sender to provide the same secret as `Authorization: Bearer <secret>` or `x-tradetron-webhook-secret: <secret>`; the `?secret=<secret>` fallback should only be used if the sender cannot set headers. Never put the secret in source control.
 
-For this account, direct Tradetron outbound webhook delivery has been reported unavailable by support. The configured Vercel secret only protects the inbound receiver; it does not create a sender or event subscription. The read-only Developer API provides deployment/position snapshots and a separate notification timeline, but these are not verified per-trade fills or closed-trade records and must never be promoted to `dd_positions` / `dd_trades`. A relay can be added only after its event source and payload semantics are independently verified. **TT SIGNALS** means the scanner sent a signal to Tradetron; it does not prove a fill occurred. **TT EVENTS** only increases after an authenticated callback is received. Keep the deployment in **Live Offline**; do not enable Live Auto until signal → verified position → exit → authenticated event is confirmed.
+For this account, direct Tradetron outbound webhook delivery has been reported unavailable by support. The configured hosting provider secret only protects the inbound receiver; it does not create a sender or event subscription. The read-only Developer API provides deployment/position snapshots and a separate notification timeline, but these are not verified per-trade fills or closed-trade records and must never be promoted to `dd_positions` / `dd_trades`. A relay can be added only after its event source and payload semantics are independently verified. **TT SIGNALS** means the scanner sent a signal to Tradetron; it does not prove a fill occurred. **TT EVENTS** only increases after an authenticated callback is received. Keep the deployment in **Live Offline**; do not enable Live Auto until signal → verified position → exit → authenticated event is confirmed.
 
 The parser accepts JSON and form-encoded payloads and normalizes common event/side field shapes.
 
@@ -91,11 +101,11 @@ The parser accepts JSON and form-encoded payloads and normalizes common event/si
 The worker can optionally poll Tradetron's documented read-only Developer API. This is separate from the existing signal bridge token and from the authenticated outbound webhook.
 
 1. Create a read-only key in Tradetron → Developer API. Enable only the permissions needed to read your deployments, their positions/P&L, and optionally notifications.
-2. In the Hostless worker service, add the sensitive variable `TRADETRON_DEVELOPER_API_KEY`. Never add this key to Vercel browser variables, React code, Git, logs, or chat.
+2. In the Worker service service, add the sensitive variable `TRADETRON_DEVELOPER_API_KEY`. Never add this key to frontend build variables, React code, Git, logs, or chat.
 3. Keep `TRADETRON_DEVELOPER_API_BASE_URL` at `https://tradetron.tech/api/v1` unless Tradetron documents a different URL for your account. The separate `TRADETRON_BASE_URL` used for signal submission is not the same configuration.
 4. Apply `db/migrations/20261012080000_tradetron_developer_api_sync.sql` in the Supabase SQL editor before relying on the snapshot panel. The tables have RLS enabled and direct anon/authenticated access revoked; the worker writes them using the server-side service key.
-5. The single leased Hostless worker polls no more than once per minute and reads deployment summaries plus each deployment's positions endpoint. The sync limits a cycle to eight deployments and two deployment-list pages. This keeps the normal single-deployment account far below Tradetron's documented per-key rate limit; a partial result is visibly marked.
-6. The dashboard displays the API's position records separately from webhook-ingested `dd_positions`. It does not manufacture `dd_positions` or pretend an accepted signal was filled. Tradetron's position record schema needs a non-empty real sample before any automatic mapping into the webhook position ledger can responsibly be enabled. For privacy, these account snapshots are returned by the dashboard API only with a valid `ENGINE_SECRET`; configure that existing control secret in Vercel and enter it in the dashboard Settings panel to view the private snapshots. Keep `TRADETRON_DEVELOPER_API_KEY` exclusively on the Hostless worker.
+5. The single leased Worker service polls no more than once per minute and reads deployment summaries plus each deployment's positions endpoint. The sync limits a cycle to eight deployments and two deployment-list pages. This keeps the normal single-deployment account far below Tradetron's documented per-key rate limit; a partial result is visibly marked.
+6. The dashboard displays the API's position records separately from webhook-ingested `dd_positions`. It does not manufacture `dd_positions` or pretend an accepted signal was filled. Tradetron's position record schema needs a non-empty real sample before any automatic mapping into the webhook position ledger can responsibly be enabled. For privacy, these account snapshots are returned by the dashboard API only with a valid `ENGINE_SECRET`; configure that existing control secret in hosting provider and enter it in the dashboard Settings panel to view the private snapshots. Keep `TRADETRON_DEVELOPER_API_KEY` exclusively on the Worker service.
 7. If `positions_hidden` is true, an empty array is not treated as a zero-position confirmation. If Tradetron returns an empty array with `positions_hidden:false`, the panel reports no records returned.
 8. For the market table, only the frontend's visible rows are limited to 40 by turnover ranking. The API and worker universe remain untrimmed; Momentum/Scalping analysis continues across all products with the existing candle-warm-up schedule. The worker batches actionable signal-history inserts once per full analysis instead of making hundreds of serial HTTP insert calls.
 9. Keep the scanner in SIGNAL_ONLY and Options execution locked. Grid entries/exits may use the existing Tradetron futures bridge only for a configured BTCUSD/ETHUSD route; the bridge has one net position/exit flag per symbol, so Grid is restricted to one open position and must remain in Tradetron Live Offline for simulated validation. Non-bottom Grid entries use the next lower rung as their protective stop and the next higher rung as target; the default per-trade risk is 0.30%, matching Momentum/Scalping; the bottom rung remains blocked when its range-break stop makes reward/risk unattractive. The read-only Developer API integration does not enable order placement.
