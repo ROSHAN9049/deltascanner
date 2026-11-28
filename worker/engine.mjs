@@ -27,7 +27,7 @@ import {
   getOptionsManualTestOverrideGate,
   OPTIONS_DATABASE_EXECUTION_LOCK_REASON
 } from './options-execution-lock.mjs';
-import { countOptionProductsByUnderlying, replaceOptionCacheSnapshot } from './options-cache-snapshot.mjs';
+import { countOptionProductsByUnderlying } from './options-cache-snapshot.mjs';
 import { detectOptionsMarketRegime } from './options-regime-strategy.mjs';
 import { selectOptionsUnderlyingSignal } from './options-underlying-confirmation.mjs';
 import { calculateIvMetricsFromSummary, extractCurrentImpliedVolatility } from './options-iv-rank.mjs';
