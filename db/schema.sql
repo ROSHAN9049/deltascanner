@@ -296,115 +296,6 @@ create table if not exists public.dd_option_cache (
 create index if not exists dd_option_cache_score_idx on public.dd_option_cache(underlying, strategy, score desc);
 create index if not exists dd_option_cache_cached_idx on public.dd_option_cache(cached_at desc);
 
-create table if not exists public.dd_tradetron_events (
-  event_id text primary key,
-  event_type text not null,
-  deployment_id text,
-  execution_id text,
-  symbol text,
-  side text,
-  qty numeric,
-  price numeric,
-  pnl numeric,
-  status text,
-  event_at timestamptz,
-  raw jsonb not null default '{}'::jsonb,
-  sync_status text not null default 'RECEIVED',
-  processing_started_at timestamptz,
-  processed_at timestamptz,
-  sync_result jsonb,
-  sync_error text,
-  created_at timestamptz not null default now()
-);
-create index if not exists dd_tradetron_events_sync_status_created_idx on public.dd_tradetron_events(sync_status, created_at desc);
-create index if not exists dd_tradetron_events_created_idx on public.dd_tradetron_events(created_at desc);
-create index if not exists dd_tradetron_events_execution_idx on public.dd_tradetron_events(execution_id);
-
-alter table public.dd_tradetron_events enable row level security;
-
-create table if not exists public.dd_tradetron_developer_snapshots (
-  deployment_id bigint primary key,
-  deployment_name text not null,
-  deployment_type text,
-  status text,
-  broker text,
-  multiplier numeric,
-  capital numeric,
-  pnl numeric,
-  open_positions integer,
-  total_positions integer,
-  currency_code text,
-  deployed_on text,
-  positions_hidden boolean not null default false,
-  as_of timestamptz,
-  positions jsonb not null default '[]'::jsonb,
-  last_success_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-create table if not exists public.dd_tradetron_developer_sync_state (
-  id integer primary key check (id = 1),
-  status text not null default 'NOT_CONFIGURED',
-  last_attempt_at timestamptz,
-  last_success_at timestamptz,
-  deployment_count integer not null default 0,
-  position_count integer not null default 0,
-  last_error text,
-  details jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-insert into public.dd_tradetron_developer_sync_state(id, status) values (1, 'NOT_CONFIGURED') on conflict (id) do nothing;
-
-create table if not exists public.dd_tradetron_developer_notifications (
-  notification_id text primary key,
-  deployment_id text,
-  notification_type text,
-  title text,
-  description text,
-  event_at timestamptz,
-  raw jsonb not null default '{}'::jsonb,
-  last_seen_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-create index if not exists dd_tradetron_developer_notifications_event_idx on public.dd_tradetron_developer_notifications(event_at desc, updated_at desc);
-create index if not exists dd_tradetron_developer_notifications_deployment_idx on public.dd_tradetron_developer_notifications(deployment_id, event_at desc);
-
-create table if not exists public.dd_tradetron_developer_notification_sync_state (
-  id integer primary key check (id = 1),
-  status text not null default 'NOT_CONFIGURED',
-  last_attempt_at timestamptz,
-  last_success_at timestamptz,
-  notification_count integer not null default 0,
-  last_error text,
-  updated_at timestamptz not null default now()
-);
-insert into public.dd_tradetron_developer_notification_sync_state(id, status) values (1, 'NOT_CONFIGURED') on conflict (id) do nothing;
-
-create table if not exists public.dd_tradetron_developer_pnl_history (
-  snapshot_id text primary key,
-  deployment_id bigint not null,
-  deployment_name text not null,
-  captured_at timestamptz not null,
-  reported_pnl numeric,
-  open_positions integer,
-  total_positions integer,
-  currency_code text,
-  status text,
-  raw_summary jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now()
-);
-create index if not exists dd_tradetron_developer_pnl_history_capture_idx on public.dd_tradetron_developer_pnl_history(captured_at desc);
-create index if not exists dd_tradetron_developer_pnl_history_deployment_idx on public.dd_tradetron_developer_pnl_history(deployment_id, captured_at desc);
-
-alter table public.dd_tradetron_developer_notifications enable row level security;
-alter table public.dd_tradetron_developer_notification_sync_state enable row level security;
-alter table public.dd_tradetron_developer_pnl_history enable row level security;
-revoke all on table public.dd_tradetron_developer_notifications from anon, authenticated;
-revoke all on table public.dd_tradetron_developer_notification_sync_state from anon, authenticated;
-revoke all on table public.dd_tradetron_developer_pnl_history from anon, authenticated;
-grant all on table public.dd_tradetron_developer_notifications to service_role;
-grant all on table public.dd_tradetron_developer_notification_sync_state to service_role;
-grant all on table public.dd_tradetron_developer_pnl_history to service_role;
-
 create table if not exists public.dd_daily_pnl (
   trade_date date primary key,
   realized numeric not null default 0,
@@ -486,8 +377,8 @@ alter table public.dd_rotation_ledger enable row level security;
 alter table public.dd_counters enable row level security;
 alter table public.dd_engine_logs enable row level security;
 
--- Dedicated Grid Strategy controls/state. The simulator stores its ledger in dd_settings
--- and remains isolated from Tradetron and direct Delta order execution by default.
+-- Dedicated Grid Strategy controls/state. The simulator stores its state in dd_settings
+-- and remains disabled by default.
 alter table public.dd_settings add column if not exists grid_enabled boolean not null default false;
 alter table public.dd_settings add column if not exists grid_symbol text not null default 'ETHUSD';
 alter table public.dd_settings add column if not exists grid_upper_price numeric not null default 0;
