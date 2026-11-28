@@ -2226,9 +2226,6 @@ export class DeltaEngine {
       }
     }
 
-    // Tradetron route readiness is enforced above so a technical CONFIRMED
-    // setup outside a configured bridge basket is never marked READY.
-
     // Scanner-side daily loss and daily trade-count quotas are disabled by request.
     // Keep emergency stop, per-trade sizing, margin, fee/slippage and signal-quality gates.
 
@@ -3532,7 +3529,7 @@ export class DeltaEngine {
           const paperOnly = testnetMode && best.ticker.testnet_product_verified !== true;
           const optionRouteReady = testnetMode
             ? testnetOptionsRouteConfigured && best.ticker.testnet_product_verified === true
-            : CONFIG.tradetronOptionsBridgeEnabled && this.tradetronOptions.isConfigured();
+            : false;
           const executionLocked = !optionsEnvironmentGate || !optionsDatabaseGate.allowed;
           if (paperOnly) blocked.push('PAPER_ONLY · No verified Delta Testnet product; no exchange order');
           if (!optionRouteReady) blocked.push(testnetMode
@@ -4126,16 +4123,6 @@ export class DeltaEngine {
     try { return await this.adapter.clientOrder(client); } catch { return null; }
   }
 
-  async findBridgeExecution(executionId) {
-    try {
-      const rows = await db.select('dd_orders', 'client_order_id=eq.' + encodeURIComponent(executionId) + '&select=state,updated_at&limit=1');
-      return rows && rows[0] ? rows[0] : null;
-    } catch (e) {
-      await this.log('ERROR', 'Tradetron bridge idempotency lookup failed; entry blocked', { executionId, error: e.message });
-      return { state: 'DB_ERROR' };
-    }
-  }
-
   async waitPosition(symbol) {
     for (let i = 0; i < 12; i++) {
       const rows = await this.adapter.positions(symbol);
@@ -4560,8 +4547,7 @@ export class DeltaEngine {
     const gate = await this.riskGate(signal, strategy, riskAccount, riskSettings, riskOpenPositions, riskTrades, null, guardedAutoEnabled);
     if (gate.reasons.length || (!gate.size && !guardedAutoEnabled)) return false;
 
-    // Testnet is a separate, hardcoded Demo-only execution route. The existing
-    // Tradetron branch below remains unchanged for DELTA_EXECUTION_MODE=disabled.
+    // Testnet is the only supported private execution route; disabled mode is scan-only.
     if (CONFIG.deltaExecutionMode === 'testnet' && ['MOMENTUM', 'SCALPING'].includes(strategy)) {
       const signalMinute = resolveSignalCandleMinute(signal);
       if (!signalMinute) {
