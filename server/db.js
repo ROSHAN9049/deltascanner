@@ -166,8 +166,10 @@ export async function log(level, message, data) {
   const normalized = String(level || '').trim().toUpperCase();
   const text = String(message || '');
   const isImportantSeverity = ['WARN', 'WARNING', 'ERROR', 'FATAL'].includes(normalized);
-  const isSuccessfulTrade = normalized === 'INFO' &&
-    /\b(TRADE_EXECUTED|TRADE_CLOSED|POSITION_OPENED|POSITION_CLOSED|ORDER_FILLED|FILL_CONFIRMED)\b/i.test(text);
+  const isSuccessfulTrade = normalized === 'INFO' && (
+    data?.tradeSuccess === true ||
+    /\b(TRADE_EXECUTED|TRADE_CLOSED|POSITION_OPENED|POSITION_CLOSED|ORDER_FILLED|FILL_CONFIRMED)\b/i.test(text)
+  );
   if (!isImportantSeverity && !isSuccessfulTrade) return;
   try { await insert('dd_engine_logs', { level: normalized || 'ERROR', message, data: data || null }); } catch {}
 }
