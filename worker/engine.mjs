@@ -5,9 +5,6 @@ import { DeltaAdapter } from './delta-adapter.mjs';
 import { analyse, analyseOption, trimDetails, atr as calculateAtr, calculateNormalizedScores } from './strategy.mjs';
 import { calculateLongOptionSizing, normalizeDeltaOptionTicker, parseDeltaOptionSymbol, selectOptionContractsForScan } from './execution/delta-options-policy.mjs';
 import * as db from '../server/db.js';
-import { SIGNAL_RESERVATION_TTL_MS, TradetronBridge, withSignalReservations } from '../server/tradetron.js';
-import { buildTradetronPnlHistoryRows, TradetronDeveloperApi } from '../server/tradetron-developer-api.mjs';
-import { buildTradetronSnapshotRiskState, TRADETRON_SNAPSHOT_MAX_AGE_MS } from '../src/tradetron-position-sync.js';
 import { indiaDateKey } from '../src/date-utils.js';
 import { createGridState, evaluateGridTick, setGridVerifiedPool } from './grid-strategy.mjs';
 import { screenGridMarket } from '../shared/grid-market-screener.js';
@@ -33,9 +30,7 @@ import { calculateIvMetricsFromSummary, extractCurrentImpliedVolatility } from '
 import { buildIvHistoryGroup, ivHistoryGroupKey } from './options-iv-grouping.mjs';
 import { clearIvRetryFailure, isIvGroupMetricsCacheFresh, isIvRetryReady, markIvHistoryObservationsPersisted, recordIvRetryFailure, selectDueIvHistoryObservations } from './iv-history-write-policy.mjs';
 import { selectBestOptionCandidates } from './options-candidate-selection.mjs';
-import { classifyTradetronSignalFailure, sanitizeTradetronFailureDetail } from './signal-failure-diagnostics.mjs';
 import { gateBTCRegime } from '../src/indicators/risk-gates.mjs';
-import { buildApiDerivedTrackingPlan, strategyForDerivedTrade } from './tradetron-derived-trades.mjs';
 import { deltaExecutor } from './execution/delta-executor.mjs';
 import { createGuardedAuto } from './execution/guarded-auto.mjs';
 import { closeTrackedPosition, parseEnrolledPositionIds, resolveExitLifecycleBoundary, runAutomaticPositionExitCycle } from './execution/exit-lifecycle.mjs';
@@ -50,8 +45,6 @@ import { loadStrategyPositionCapSnapshot } from './strategy-position-cap-snapsho
 import { DEFAULT_CANDLE_CACHE_SYMBOL_LIMIT, pruneCandleCacheState, resolveCandleCacheSymbolLimit, selectTopCandleSymbols } from './candle-cache-policy.mjs';
 import { formatMemoryLog, MEMORY_LOG_INTERVAL_MS, summarizeMemoryUsage } from './memory-monitor.mjs';
 import { cleanupWebSocketListeners } from './websocket-lifecycle.mjs';
-import { evaluateGlobalPositionCap, routeUnlessGlobalPositionCapBlocked } from './global-position-cap.mjs';
-import { createConfirmedSignalTelegramNotifier } from './telegram-alerts.mjs';
 import { createLeaseManager, getLeaseTtlSeconds } from './lease-manager.mjs';
 import { resolveSignalCandleMinute } from '../shared/signal-candle-minute.js';
 import { buildAdaptiveVolatilityShadowObservation, getAdaptiveVolatilityImpulse, inferAdaptiveVolatilityShadowSide, processAdaptiveVolatilityShadowCycle } from './adaptive-volatility-shadow.mjs';
@@ -263,14 +256,6 @@ export function duplicatePositionBlocker(openPositions, symbol, requestedSide = 
   return 'Duplicate symbol';
 }
 
-export function tradetronRouteBlocker({ signalOnly, bridgeEnabled, strategy, signal, bridge }) {
-  const engine = String(strategy || '').toUpperCase();
-  if (!signalOnly || !['MOMENTUM', 'SCALPING'].includes(engine)) return '';
-  if (String(signal?.stage || '').toUpperCase() !== 'CONFIRMED' || !signal?.side) return '';
-  if (bridgeEnabled && bridge && typeof bridge.isConfigured === 'function' && bridge.isConfigured()) return '';
-  return 'Tradetron route unavailable: ' + String(signal?.symbol || '').toUpperCase();
-}
-
 const cleanPrice = v => {
   const x = n(v);
   if (!(x > 0)) return String(v);
@@ -284,26 +269,10 @@ export class DeltaEngine {
     console.log('[GuardedAuto] module loaded; strategies=MOMENTUM,SCALPING; symbols=XAUTUSD,PAXGUSD; globalPositionCap=1; signalStage=CONFIRMED_ONLY');
     this.guardedEstopInFlight = null;
     this.guardedEstopCompleted = false;
-    this.tradetron = new TradetronBridge();
-    this.tradetronDeveloperApi = new TradetronDeveloperApi();
-    this.lastTradetronDeveloperSyncAt = 0;
-    this.lastTradetronDeveloperPnlCleanupAt = 0;
-    this.lastTradetronSnapshotRiskState = null;
-    this.lastTradetronSnapshotRiskStateAt = 0;
-    this.tradetronSnapshotRiskStateInFlight = null;
-    this.lastTradetronEntrySafetyLogAt = 0;
     this.lastGridEntrySafety = null;
     this.lastGridTestnetSkipLogAt = 0;
     this.lastTestnetExecutionLockLogAt = 0;
-    this.lastSignalReservationExpiryAt = 0;
-    this.tradetronDeveloperSyncInFlight = null;
-    this.tradetronDeveloperApiStatus = CONFIG.tradetronDeveloperApiKey ? 'WAITING_FOR_FIRST_SYNC' : 'NOT_CONFIGURED';
-    this.tradetronOptions = new TradetronBridge({ enabled: CONFIG.tradetronOptionsBridgeEnabled, authToken: CONFIG.tradetronOptionsAuthToken });
-    this.tradetronRouteBridges = new Map((CONFIG.tradetronBridgeRoutes || []).map(route => [
-      route.id,
-      new TradetronBridge({ enabled: CONFIG.tradetronBridgeEnabled, authToken: route.authToken, supportedSymbols: route.symbols })
-    ]));
-    this.unsupportedBridgeWarnings = new Set();
+    this.gridWarnings = new Set();
     this.leaseId = crypto.randomUUID();
     this.leaseManager = createLeaseManager({
       leaseId: this.leaseId,
@@ -443,12 +412,6 @@ export class DeltaEngine {
     this.dedupTotalCandidates = 0;
     this.dedupSkippedCount = 0;
     this.dedupInsertedCount = 0;
-    this.globalPositionCapLogged = new Set();
-    this.telegramSignalAlerts = createConfirmedSignalTelegramNotifier({
-      env: process.env,
-      database: db,
-      log: (...args) => this.log(...args)
-    });
   }
 
   async log(level, message, data) {
@@ -518,222 +481,6 @@ export class DeltaEngine {
     return true;
   }
 
-  async syncTradetronDeveloperApi() {
-    if (!this.tradetronDeveloperApi.isConfigured()) return;
-    if (this.tradetronDeveloperSyncInFlight) return this.tradetronDeveloperSyncInFlight;
-    if (Date.now() - this.lastTradetronDeveloperSyncAt < 60000) return;
-    this.lastTradetronDeveloperSyncAt = Date.now();
-    const attemptedAt = iso();
-
-    this.tradetronDeveloperSyncInFlight = (async () => {
-      try {
-        const result = await this.tradetronDeveloperApi.fetchSnapshot();
-        let notificationResult = null;
-        let notificationFetchError = null;
-        try {
-          notificationResult = await this.tradetronDeveloperApi.listNotifications();
-        } catch (notificationError) {
-          notificationFetchError = notificationError;
-        }
-        // Record API poll transitions in a separate, display-only store. These
-        // observations never feed dd_trades, sizing, caps, gates or order logic.
-        await this.trackTradetronDerivedPositions(
-          result.snapshots,
-          notificationResult?.notifications || [],
-          attemptedAt
-        );
-        // Save the verified read-only snapshot separately from webhook dd_positions.
-        // Do not create fills or convert these records into trade-ledger rows.
-        if (Array.isArray(result.snapshots) && result.snapshots.length) {
-          await db.upsertMany('dd_tradetron_developer_snapshots', result.snapshots, 'deployment_id');
-        }
-        // Keep an account-level P&L trail without inventing individual fills.
-        // Repeated polls within a five-minute window update one bucket per deployment.
-        try {
-          const historyRows = buildTradetronPnlHistoryRows(result.snapshots, attemptedAt);
-          if (historyRows.length) {
-            await db.upsertMany('dd_tradetron_developer_pnl_history', historyRows, 'snapshot_id');
-          }
-          if (Date.now() - this.lastTradetronDeveloperPnlCleanupAt > 86400000) {
-            this.lastTradetronDeveloperPnlCleanupAt = Date.now();
-            const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
-            await db.remove('dd_tradetron_developer_pnl_history', 'captured_at=lt.' + encodeURIComponent(cutoff));
-          }
-        } catch (historyError) {
-          await this.log('WARN', 'Tradetron P&L history sampling failed; current snapshots remain independent', {
-            error: String(historyError?.message || historyError).slice(0, 240)
-          });
-        }
-        const stateRow = {
-          id: 1,
-          status: result.status,
-          last_attempt_at: attemptedAt,
-          deployment_count: result.deploymentCount,
-          position_count: result.positionCount,
-          last_error: result.error,
-          details: {
-            deploymentIds: result.deploymentIds,
-            failedDeploymentIds: result.failedDeploymentIds,
-            lastPage: result.lastPage,
-            source: 'Tradetron Developer API read-only'
-          },
-          updated_at: iso()
-        };
-        if (result.status === 'OK') stateRow.last_success_at = result.lastSuccessAt || attemptedAt;
-        await db.upsert('dd_tradetron_developer_sync_state', stateRow, 'id');
-        this.tradetronDeveloperApiStatus = result.status;
-        await this.log(result.status === 'OK' ? 'INFO' : 'WARN', 'Tradetron Developer API read-only sync', {
-          status: result.status,
-          deploymentCount: result.deploymentCount,
-          positionCount: result.positionCount,
-          failedDeploymentIds: result.failedDeploymentIds,
-          error: result.error
-        });
-
-        // The notifications endpoint is read-only and is persisted separately
-        // from authenticated fill events. Notification text is never promoted
-        // to a dd_positions/dd_trades ledger row.
-        if (notificationResult) {
-          try {
-            if (notificationResult.notifications.length) {
-              await db.upsertMany('dd_tradetron_developer_notifications', notificationResult.notifications, 'notification_id');
-            }
-            await db.upsert('dd_tradetron_developer_notification_sync_state', {
-              id: 1,
-              status: 'OK',
-              last_attempt_at: attemptedAt,
-              last_success_at: notificationResult.capturedAt,
-              notification_count: notificationResult.returnedCount,
-              last_error: null,
-              updated_at: iso()
-            }, 'id');
-            await this.log('INFO', 'Tradetron Developer API notifications sync', {
-              returnedCount: notificationResult.returnedCount,
-              storedCount: notificationResult.storedCount
-            });
-          } catch (notificationError) {
-            const cleanMessage = String(notificationError?.message || 'Tradetron Developer API notifications sync failed').slice(0, 300);
-            await db.upsert('dd_tradetron_developer_notification_sync_state', {
-              id: 1, status: 'ERROR', last_attempt_at: attemptedAt, last_error: cleanMessage, updated_at: iso()
-            }, 'id').catch(() => {});
-            await this.log('WARN', 'Tradetron Developer API notifications persistence failed', {
-              code: notificationError?.code || null, status: notificationError?.status || null, error: cleanMessage
-            });
-          }
-        } else if (notificationFetchError) {
-          const cleanMessage = String(notificationFetchError?.message || 'Tradetron Developer API notifications sync failed').slice(0, 300);
-          await db.upsert('dd_tradetron_developer_notification_sync_state', {
-            id: 1, status: 'ERROR', last_attempt_at: attemptedAt, last_error: cleanMessage, updated_at: iso()
-          }, 'id').catch(() => {});
-          await this.log('WARN', 'Tradetron Developer API notifications sync failed', {
-            code: notificationFetchError?.code || null, status: notificationFetchError?.status || null, error: cleanMessage
-          });
-        }
-      } catch (error) {
-        this.tradetronDeveloperApiStatus = 'ERROR';
-        const cleanMessage = String(error?.message || 'Tradetron Developer API sync failed').slice(0, 300);
-        await db.update('dd_tradetron_developer_sync_state', 'id=eq.1', {
-          status: 'ERROR',
-          last_attempt_at: attemptedAt,
-          last_error: cleanMessage,
-          updated_at: iso()
-        }).catch(() => {});
-        await this.log('WARN', 'Tradetron Developer API sync failed', {
-          code: error?.code || null,
-          status: error?.status || null,
-          error: cleanMessage
-        });
-      }
-    })();
-
-    try { await this.tradetronDeveloperSyncInFlight; }
-    finally { this.tradetronDeveloperSyncInFlight = null; }
-  }
-
-  async trackTradetronDerivedPositions(snapshots, notifications, detectedAt) {
-    try {
-      const previous = await db.select(
-        'dd_api_derived_position_snapshots',
-        'is_current=eq.true&select=id,deployment_id,position_key,symbol,quantity,side,ltp,raw_pnl,is_open,raw_api_data,observed_at,last_observed_at,is_current&limit=5000'
-      );
-      const plan = buildApiDerivedTrackingPlan({
-        previousObservations: previous || [],
-        snapshots: Array.isArray(snapshots) ? snapshots : [],
-        notifications: Array.isArray(notifications) ? notifications : [],
-        detectedAt
-      });
-
-      // Strategy is not included in Tradetron's raw position snapshots. Attach
-      // a display-only best-effort label from the current signal cache at the
-      // detection moment; this is never treated as authenticated trade provenance.
-      let signalCacheRows = [];
-      const closeSymbols = [...new Set(plan.trades
-        .map(trade => String(trade?.symbol || '').trim().toUpperCase())
-        .filter(Boolean))];
-      if (closeSymbols.length) {
-        try {
-          signalCacheRows = await db.select(
-            'dd_signal_cache',
-            'symbol=in.(' + closeSymbols.join(',') + ')' +
-              '&strategy=in.(MOMENTUM,SCALPING)' +
-              '&select=symbol,strategy,stage,score,ready,cached_at' +
-              '&order=ready.desc,score.desc,cached_at.desc&limit=1000'
-          ) || [];
-        } catch (error) {
-          await this.log('WARN', 'Could not annotate API-derived close strategy from signal cache', {
-            symbols: closeSymbols,
-            error: String(error?.message || error).slice(0, 240),
-            note: 'Close observations will still be stored with unknown strategy; display-only labels are best-effort.'
-          });
-        }
-      }
-      const derivedTrades = plan.trades.map(trade => ({
-        ...trade,
-        strategy: strategyForDerivedTrade(trade, signalCacheRows)
-      }));
-
-      // Insert close observations first; if persistence fails, do not advance the
-      // position cursor, so the next poll can retry the same close transition.
-      for (const trade of derivedTrades) {
-        await db.insertIgnore('dd_api_derived_trades', trade, 'source_fingerprint');
-      }
-      for (const action of plan.observationActions) {
-        if (action.type === 'update') {
-          if (!action.previous_id) continue;
-          await db.update(
-            'dd_api_derived_position_snapshots',
-            'id=eq.' + encodeURIComponent(action.previous_id) + '&is_current=eq.true',
-            action.row
-          );
-          continue;
-        }
-        if (action.previous_id) {
-          await db.update(
-            'dd_api_derived_position_snapshots',
-            'id=eq.' + encodeURIComponent(action.previous_id) + '&is_current=eq.true',
-            { is_current: false }
-          );
-        }
-        await db.insert('dd_api_derived_position_snapshots', action.row);
-      }
-      if (plan.trades.length || plan.observationActions.length) {
-        await this.log('INFO', 'Tradetron API-derived position tracking', {
-          tradesObserved: derivedTrades.length,
-          transitions: derivedTrades.filter(row => row.derived_from === 'poll_transition').length,
-          closedSnapshotObservations: derivedTrades.filter(row => row.derived_from === 'snapshot_closed').length,
-          strategyLabels: derivedTrades.filter(row => row.strategy).length,
-          observationWrites: plan.observationActions.length,
-          displayOnly: true,
-          verifiedFills: false
-        });
-      }
-    } catch (error) {
-      await this.log('WARN', 'Tradetron API-derived position tracking failed; read-only snapshot sync continues', {
-        error: String(error?.message || error).slice(0, 240)
-      });
-    }
-  }
-
   async runTestnetGridDiagnostics(settings = {}, account = {}) {
     const safeLog = async (level, message, data = {}) => {
       try {
@@ -751,8 +498,8 @@ export class DeltaEngine {
       isAllowedDeltaTestnetFutureSymbol(symbol);
     const warningKey = 'GRID-TESTNET-PRODUCT:' + symbol;
 
-    if (!testnetProductAvailable && !this.unsupportedBridgeWarnings.has(warningKey)) {
-      this.unsupportedBridgeWarnings.add(warningKey);
+    if (!testnetProductAvailable && !this.gridWarnings.has(warningKey)) {
+      this.gridWarnings.add(warningKey);
       await safeLog('WARN', 'Grid skipped: ' + symbol + ' not available on Delta Testnet; Delta Testnet Grid execution remains hard-locked and market-only diagnostics continue', {
         symbol,
         testnetAllowlisted: isAllowedDeltaTestnetFutureSymbol(symbol),
@@ -1400,42 +1147,6 @@ export class DeltaEngine {
       return;
     }
 
-    // Production Grid signals reuse the already-configured futures Tradetron
-    // bridge. Its symbol-specific exit flag controls one net position, so Grid
-    // is deliberately limited to one open position in SIGNAL_ONLY mode.
-    const tradetronMode = CONFIG.signalOnly === true;
-    const bridge = tradetronMode ? this.getTradetronBridgeForSymbol(symbol) : null;
-    const bridgeReady = !tradetronMode || (
-      CONFIG.tradetronBridgeEnabled &&
-      bridge &&
-      bridge.isConfigured() &&
-      typeof bridge.supportsFuturesSymbol === 'function' &&
-      bridge.supportsFuturesSymbol(symbol)
-    );
-    if (tradetronMode && settings.grid_enabled === true && !bridgeReady) {
-      const warningKey = 'GRID:' + symbol;
-      if (!this.unsupportedBridgeWarnings.has(warningKey)) {
-        this.unsupportedBridgeWarnings.add(warningKey);
-        await this.log('WARN', 'Grid entry blocked: no configured Tradetron route for selected symbol', {
-          symbol,
-          configured: !!bridge?.isConfigured?.(),
-          note: 'Grid uses the existing Momentum/Scalping signal bridge; no direct Delta order fallback exists'
-        });
-      }
-    }
-    if (tradetronMode && Array.isArray(priorState.positions) &&
-        priorState.positions.some(position => position?.bridgeExecutionId) && !bridgeReady) {
-      priorState.pausedReason = 'GRID_BRIDGE_UNAVAILABLE';
-      priorState.status = 'HALTED';
-      priorState.lastTickAt = iso();
-      await db.update('dd_settings', 'id=eq.1', {
-        grid_state: priorState,
-        updated_at: iso()
-      });
-      settings.grid_state = priorState;
-      return;
-    }
-
     let dataFresh = settings.grid_enabled !== true;
     if (settings.grid_enabled === true || (Array.isArray(priorState.positions) && priorState.positions.length > 0)) {
       const now = Date.now();
@@ -1464,60 +1175,27 @@ export class DeltaEngine {
         this.getCandles(symbol, '1m').length >= 6;
     }
 
-    const snapshotSafety = await this.getTradetronSnapshotRiskState();
-    if (snapshotSafety.configured) this.lastTradetronEntrySafety = snapshotSafety;
-    const localGridPositionOpen = Array.isArray(priorState.positions) &&
-      priorState.positions.some(position => Math.abs(n(position?.qty)) > 0 && !!position?.bridgeExecutionId);
-    const blockingSnapshotPosition = snapshotSafety.configured && snapshotSafety.trusted === true
-      ? snapshotSafety.openPositions.find(position => String(position.symbol || '').toUpperCase() === symbol) || null
-      : null;
-    const snapshotPositionOnGridSymbol = !!blockingSnapshotPosition;
-    const snapshotEntryBlocked = tradetronMode && CONFIG.tradetronBridgeEnabled && (
-      snapshotSafety.trusted !== true || (snapshotPositionOnGridSymbol && !localGridPositionOpen)
-    );
     this.lastGridEntrySafety = {
-      configured: snapshotSafety.configured === true,
-      trusted: typeof snapshotSafety.trusted === 'boolean' ? snapshotSafety.trusted : null,
-      blocked: snapshotEntryBlocked,
-      blockingSymbol: snapshotPositionOnGridSymbol && !localGridPositionOpen
-        ? String(blockingSnapshotPosition?.symbol || symbol).toUpperCase() : null,
-      blockingQty: snapshotPositionOnGridSymbol && !localGridPositionOpen && blockingSnapshotPosition
-        ? (['SELL', 'SHORT'].includes(String(blockingSnapshotPosition.side || '').toUpperCase())
-          ? -Math.abs(n(blockingSnapshotPosition.qty)) : Math.abs(n(blockingSnapshotPosition.qty)))
-        : null,
-      reason: !snapshotSafety.configured ? 'DEVELOPER_API_NOT_CONFIGURED'
-        : snapshotSafety.trusted !== true ? snapshotSafety.reason
-          : snapshotPositionOnGridSymbol && !localGridPositionOpen ? 'SAME_SYMBOL_OPEN_POSITION' : null
+      configured: false, trusted: null, blocked: false,
+      blockingSymbol: null, blockingQty: null, reason: 'EXTERNAL_INTEGRATIONS_REMOVED'
     };
-    if (settings.grid_enabled === true && snapshotEntryBlocked) {
-      const safetyKey = 'GRID-SNAPSHOT:' + symbol + ':' + (snapshotSafety.reason || 'SAME_SYMBOL_OPEN');
-      if (!this.unsupportedBridgeWarnings.has(safetyKey)) {
-        this.unsupportedBridgeWarnings.add(safetyKey);
-        await this.log('WARN', 'Grid new entry blocked by Tradetron position snapshot safety', {
-          symbol,
-          reason: snapshotSafety.reason || (snapshotPositionOnGridSymbol ? 'SAME_SYMBOL_OPEN_POSITION' : 'SNAPSHOT_UNTRUSTED'),
-          lastSuccessAt: snapshotSafety.lastSuccessAt || null,
-          note: 'Existing Grid positions still use their own simulated exit rules; API snapshots never confirm exits or fills'
-        });
-      }
-    }
     const testnetGridEntryHold = CONFIG.deltaExecutionMode === 'testnet';
     if (settings.grid_enabled === true && testnetGridEntryHold) {
       const warningKey = 'GRID:DELTA_TESTNET_ENTRY_HOLD';
-      if (!this.unsupportedBridgeWarnings.has(warningKey)) {
-        this.unsupportedBridgeWarnings.add(warningKey);
+      if (!this.gridWarnings.has(warningKey)) {
+        this.gridWarnings.add(warningKey);
         await this.log('WARN', 'Grid new entries are held in Delta Testnet mode; existing bridged Grid exits are preserved', {
           symbol,
           note: 'Grid order sizing and multi-rung lifecycle have not been migrated to the single-position Delta Testnet executor'
         });
       }
     }
-    const effectiveEnabled = settings.grid_enabled === true && bridgeReady && !snapshotEntryBlocked && !testnetGridEntryHold;
+    const effectiveEnabled = settings.grid_enabled === true && !testnetGridEntryHold;
     const evaluationSettings = {
       ...settings,
       grid_symbol: symbol,
       grid_enabled: effectiveEnabled,
-      grid_max_positions: tradetronMode ? 1 : settings.grid_max_positions
+      grid_max_positions: settings.grid_max_positions
     };
     const result = evaluateGridTick({
       settings: evaluationSettings,
@@ -1535,204 +1213,8 @@ export class DeltaEngine {
       maxLeverage: n(settings.max_leverage) || 3
     });
     const gridState = result.state;
-    let bridgeActionThisCycle = false;
-
-    if (tradetronMode && bridgeReady) {
-      // Route exits first. A failed/ambiguous exit restores the local position
-      // and hard-stops the grid rather than pretending the Tradetron position closed.
-      for (const trade of result.exited) {
-        const parentExecutionId = String(trade.bridgeExecutionId || '');
-        if (!parentExecutionId) continue; // legacy local-only position; never invent an external exit
-        const exitExecutionId = parentExecutionId + '-X-' + Math.floor(Date.now() / 1000).toString(36);
-        const rawExit = {
-          source: 'tradetron_grid_bridge',
-          parent_execution_id: parentExecutionId,
-          grid_level: n(trade.levelIndex) + 1,
-          exit_price: n(trade.exitPrice),
-          reason: String(trade.reason || 'GRID_EXIT')
-        };
-        try {
-          await db.upsert('dd_orders', {
-            id: exitExecutionId,
-            product_id: n(product.id),
-            symbol,
-            side: 'sell',
-            order_type: 'tradetron_grid_exit',
-            size: n(trade.qty),
-            state: 'PENDING',
-            client_order_id: exitExecutionId,
-            role: 'EXIT',
-            strategy: 'GRID',
-            execution_id: exitExecutionId,
-            raw: rawExit
-          }, 'client_order_id');
-          const sent = await bridge.emitExit({
-            symbol,
-            side: 'BUY',
-            reason: trade.reason || 'GRID_TARGET',
-            executionId: exitExecutionId
-          });
-          if (!sent?.ok) throw new Error(sent?.reason || 'Tradetron Grid exit was not accepted');
-          await db.update('dd_orders', 'client_order_id=eq.' + encodeURIComponent(exitExecutionId), {
-            state: 'SIGNAL_SENT',
-            updated_at: iso(),
-            raw: { ...rawExit, bridge_accepted: true, bridge_response: sent.response || 'Ok', trigger_key: sent.triggerKey || null }
-          });
-          await db.update('dd_orders', 'client_order_id=eq.' + encodeURIComponent(parentExecutionId), {
-            state: 'EXITED',
-            updated_at: iso(),
-            raw: {
-              source: 'tradetron_grid_bridge',
-              bridge_accepted: true,
-              entry_price: n(trade.entryPrice),
-              stop_price: n(trade.stopPrice),
-              tp_price: n(trade.targetPrice),
-              exit_price: n(trade.exitPrice),
-              exit_reason: String(trade.reason || 'GRID_EXIT'),
-              closed_at: iso()
-            }
-          });
-          bridgeActionThisCycle = true;
-          await this.log('INFO', 'Tradetron Grid exit signal accepted; direct Delta order skipped', {
-            symbol, strategy: 'GRID', qty: n(trade.qty), exit: n(trade.exitPrice),
-            reason: trade.reason, executionId: exitExecutionId, parentExecutionId,
-            triggerKey: sent.triggerKey || null, tradetronMode: 'LIVE_OFFLINE'
-          });
-        } catch (error) {
-          const originalPosition = (priorState.positions || []).find(position => String(position.id) === String(trade.id));
-          if (originalPosition && !gridState.positions.some(position => String(position.id) === String(originalPosition.id))) {
-            gridState.positions.push({ ...originalPosition });
-          }
-          gridState.realizedPnl = n(gridState.realizedPnl) - n(trade.netPnl);
-          gridState.dayPnl = n(gridState.dayPnl) - n(trade.netPnl);
-          gridState.trades = (gridState.trades || []).filter(row => String(row.id) !== String(trade.id));
-          gridState.openRiskUsd = gridState.positions.reduce((sum, position) => sum + Math.max(0, n(position.riskUsd)), 0);
-          gridState.pausedReason = 'GRID_BRIDGE_EXIT_UNCONFIRMED';
-          gridState.status = 'HALTED';
-          gridState.events = [...(gridState.events || []), {
-            type: 'HALT', reason: gridState.pausedReason, symbol, at: iso(), price: mark
-          }].slice(-80);
-          await this.log('ERROR', 'Tradetron Grid exit unconfirmed; grid halted fail-closed', {
-            symbol, qty: n(trade.qty), reason: trade.reason, executionId: exitExecutionId,
-            parentExecutionId, error: error.message
-          });
-        }
-      }
-
-      // New entries are sent only after the target/range/stop logic passes.
-      // Store a PENDING reservation before calling Tradetron so another scanner
-      // strategy cannot race the same symbol while the API response is unknown.
-      for (const position of result.entered) {
-        const executionId = 'TTG-' + symbol + '-' + (n(position.levelIndex) + 1) + '-' + Date.now().toString(36);
-        position.bridgeExecutionId = executionId;
-        const rawEntry = {
-          source: 'tradetron_grid_bridge',
-          grid_level: n(position.levelIndex) + 1,
-          entry_price: n(position.entryPrice),
-          stop_price: n(position.stopPrice),
-          tp_price: n(position.targetPrice),
-          bridge_accepted: false
-        };
-        try {
-          await db.upsert('dd_orders', {
-            id: executionId,
-            product_id: n(product.id),
-            symbol,
-            side: 'buy',
-            order_type: 'tradetron_signal',
-            size: n(position.qty),
-            state: 'PENDING',
-            client_order_id: executionId,
-            role: 'ENTRY',
-            strategy: 'GRID',
-            execution_id: executionId,
-            raw: rawEntry
-          }, 'client_order_id');
-          const sent = await bridge.emitEntry({
-            symbol,
-            side: 'BUY',
-            qty: position.qty,
-            entryPrice: position.entryPrice,
-            sl: position.stopPrice,
-            tp1: position.targetPrice,
-            tp: position.targetPrice,
-            executionId,
-            strategy: 'GRID'
-          });
-          if (sent?.positionSafetyBlocked === true) {
-            await db.update('dd_orders', 'client_order_id=eq.' + encodeURIComponent(executionId), {
-              state: 'FAILED',
-              updated_at: iso(),
-              raw: { ...rawEntry, position_safety_blocked: true, global_position_cap_blocked: sent.globalPositionCapBlocked === true, block_reason: sent.reason || 'POSITION_SAFETY_BLOCKED' }
-            });
-            gridState.positions = (gridState.positions || []).filter(row =>
-              String(row?.id ?? '') !== String(position?.id ?? '') &&
-              String(row?.bridgeExecutionId || '') !== executionId
-            );
-            gridState.openRiskUsd = gridState.positions.reduce((sum, row) => sum + Math.max(0, n(row.riskUsd)), 0);
-            gridState.events = [...(gridState.events || []), {
-              type: 'BLOCK',
-              reason: sent.globalPositionCapBlocked === true ? 'GLOBAL_OPEN_POSITION_LIMIT' : 'POSITION_SAFETY_BLOCKED',
-              detail: sent.reason || null,
-              symbol, at: iso(), price: mark, levelIndex: n(position.levelIndex)
-            }].slice(-80);
-            await this.log('WARN', 'Grid entry blocked by final Tradetron position-cap safety guard', {
-              symbol, qty: n(position.qty), gridLevel: n(position.levelIndex) + 1,
-              executionId, reason: sent.reason || 'POSITION_SAFETY_BLOCKED',
-              globalPositionCapBlocked: sent.globalPositionCapBlocked === true
-            });
-            continue;
-          }
-          if (!sent?.ok) throw new Error(sent?.reason || 'Tradetron Grid entry was not accepted');
-          await db.update('dd_orders', 'client_order_id=eq.' + encodeURIComponent(executionId), {
-            state: 'SIGNAL_SENT',
-            updated_at: iso(),
-            raw: { ...rawEntry, bridge_accepted: true, bridge_response: sent.response || 'Ok', trigger_key: sent.triggerKey || null }
-          });
-          bridgeActionThisCycle = true;
-          await this.log('INFO', 'Tradetron Grid entry signal accepted; direct Delta order skipped', {
-            symbol, strategy: 'GRID', side: 'BUY', qty: n(position.qty),
-            entry: n(position.entryPrice), sl: n(position.stopPrice), tp: n(position.targetPrice),
-            gridLevel: n(position.levelIndex) + 1, executionId,
-            triggerKey: sent.triggerKey || null, tradetronMode: 'LIVE_OFFLINE'
-          });
-        } catch (error) {
-          // The request may have reached Tradetron even if the response was
-          // lost. Keep the pending reservation and position record, then stop
-          // rather than resubmit or accidentally overlap a Momentum/Scalping entry.
-          gridState.pausedReason = 'GRID_BRIDGE_ENTRY_UNCONFIRMED';
-          gridState.status = 'HALTED';
-          gridState.events = [...(gridState.events || []), {
-            type: 'HALT', reason: gridState.pausedReason, symbol, at: iso(), price: mark,
-            levelIndex: position.levelIndex
-          }].slice(-80);
-          await this.log('ERROR', 'Tradetron Grid entry unconfirmed; grid halted fail-closed', {
-            symbol, qty: n(position.qty), gridLevel: n(position.levelIndex) + 1,
-            executionId, error: error.message
-          });
-        }
-      }
-
-      // Keep the Grid entry reservation fresh while the single Tradetron net
-      // position is managed, so Momentum/Scalping cannot open a duplicate ETH/BTC position.
-      for (const position of gridState.positions || []) {
-        const executionId = String(position.bridgeExecutionId || '');
-        if (!executionId) continue;
-        try {
-          await db.update('dd_orders',
-            'client_order_id=eq.' + encodeURIComponent(executionId) + '&state=in.(PENDING,SIGNAL_SENT)',
-            { updated_at: iso() });
-        } catch (error) {
-          await this.log('WARN', 'Grid Tradetron reservation refresh failed', {
-            symbol, executionId, error: error.message
-          });
-        }
-      }
-    }
-
     await db.update('dd_settings', 'id=eq.1', { grid_state: gridState, updated_at: iso() });
     settings.grid_state = gridState;
-    settings.grid_bridge_action_this_cycle = bridgeActionThisCycle;
 
     const eventTime = result.state.lastTickAt;
     const newEvents = (gridState.events || []).filter(event => event.at === eventTime);
@@ -1742,8 +1224,8 @@ export class DeltaEngine {
         'Grid strategy ' + event.type,
         {
           symbol, ...event,
-          simulatorOnly: !tradetronMode,
-          tradetronSignalMode: tradetronMode,
+          simulatorOnly: true,
+          externalExecution: false,
           liveOrdersSent: false
         });
     }
@@ -3941,7 +3423,7 @@ export class DeltaEngine {
           const duplicate = (openPositions || []).some(p => String(p.symbol) === s.symbol && n(p.qty) > 0);
           const routeConfigured = CONFIG.deltaExecutionMode === 'testnet'
             ? testnetOptionsRouteConfigured && best.ticker.testnet_product_verified === true
-            : CONFIG.tradetronOptionsBridgeEnabled && this.tradetronOptions.isConfigured();
+            : false;
           const executionLocked = !optionsEnvironmentGate || !optionsDatabaseGate.allowed;
           const blocked = [...s.blocked];
           if (!paperOnly && q < 1) blocked.push(sizing.reason || 'Full-premium risk budget below one contract');
@@ -3949,7 +3431,7 @@ export class DeltaEngine {
           if (duplicate) blocked.push('Duplicate option position');
           if (!routeConfigured) blocked.push(CONFIG.deltaExecutionMode === 'testnet'
             ? 'Direct Delta Testnet Options route unavailable'
-            : 'Tradetron option signal route unavailable');
+            : 'External Options execution is disabled');
           if (!optionsDatabaseGate.allowed) blocked.push(OPTIONS_DATABASE_EXECUTION_LOCK_REASON);
           if (!optionsEnvironmentGate) blocked.push(OPTIONS_EXECUTION_LOCK_REASON);
           const ready = s.ready && q >= 1 && !duplicate && routeConfigured && !executionLocked;
@@ -4055,7 +3537,7 @@ export class DeltaEngine {
           if (paperOnly) blocked.push('PAPER_ONLY · No verified Delta Testnet product; no exchange order');
           if (!optionRouteReady) blocked.push(testnetMode
             ? 'Direct Delta Testnet Options route unavailable'
-            : 'Tradetron option signal route unavailable');
+            : 'External Options execution is disabled');
           if (!optionsDatabaseGate.allowed) blocked.push(OPTIONS_DATABASE_EXECUTION_LOCK_REASON);
           if (!optionsEnvironmentGate) blocked.push(OPTIONS_EXECUTION_LOCK_REASON);
           const ready = !paperOnly && s.ready && q >= 1 && !!hedge && credit > 0 && optionRouteReady && !executionLocked;
@@ -4506,11 +3988,6 @@ export class DeltaEngine {
       await db.upsertMany('dd_signal_cache', changedSignalCacheRows, 'cache_key');
       selectChangedSignalRows(changedSignalCacheRows, this.signalCacheFingerprints);
     }
-    // Notification-only side effect remains fed by the complete in-memory scan.
-    void this.telegramSignalAlerts.observe(signalCacheRows).catch(error => {
-      console.warn('[Telegram] Confirmed signal observer failed; scanner continues:', safeMaintenanceError(error));
-    });
-
     const optionCache = selectBestOptionCandidates(optionSignals);
     const optionSnapshotAt = iso();
     const optionCacheRows = [...optionCache.values()].map(s => ({
@@ -6184,298 +5661,10 @@ export class DeltaEngine {
     }
   }
 
-  getTradetronBridgeForSymbol(symbol) {
-    const selected = String(symbol || '').toUpperCase();
-    const configuredRoutes = Array.isArray(CONFIG.tradetronBridgeRoutes) ? CONFIG.tradetronBridgeRoutes : [];
-    if (configuredRoutes.length) {
-      const route = configuredRoutes.find(item => item.symbols.includes(selected));
-      return route ? this.tradetronRouteBridges.get(route.id) || null : null;
-    }
-    return this.tradetron.supportsFuturesSymbol(selected) ? this.tradetron : null;
-  }
-
-  async expireStaleSignalReservations() {
-    if (!CONFIG.signalOnly || !CONFIG.tradetronBridgeEnabled) return;
-    const nowMs = Date.now();
-    if (nowMs - this.lastSignalReservationExpiryAt < 60000) return;
-    this.lastSignalReservationExpiryAt = nowMs;
-    const cutoff = new Date(nowMs - SIGNAL_RESERVATION_TTL_MS).toISOString();
-    try {
-      const expired = await db.updateReturning(
-        'dd_orders',
-        'order_type=eq.tradetron_signal&state=in.(PENDING,SIGNAL_SENT)' +
-          '&updated_at=lt.' + encodeURIComponent(cutoff) +
-          '&select=id,symbol,state,failure_reason',
-        { state: 'EXPIRED', updated_at: new Date(nowMs).toISOString() }
-      );
-      const rows = Array.isArray(expired) ? expired : [];
-      if (rows.length) {
-        await Promise.all(rows.filter(row => !String(row?.failure_reason || '').trim()).map(row =>
-          db.update('dd_orders',
-            'id=eq.' + encodeURIComponent(String(row.id || '')) + '&failure_reason=is.null',
-            {
-              failure_reason: 'signal_expired',
-              failure_detail: 'Signal reservation expired before authenticated confirmation'
-            }
-          ).catch(() => {})
-        ));
-        await this.log('INFO', 'Stale Tradetron signal reservations expired', {
-          count: rows.length,
-          ttlMs: SIGNAL_RESERVATION_TTL_MS,
-          symbols: [...new Set(rows.map(row => String(row.symbol || '').toUpperCase()).filter(Boolean))],
-          note: 'No authenticated activity confirmation arrived before TTL; expiry is not a fill/close event'
-        });
-      }
-    } catch (error) {
-      // The in-memory age filter below still prevents old records from reserving
-      // symbols if this best-effort persistence update temporarily fails.
-      await this.log('WARN', 'Stale Tradetron reservation cleanup failed; age filter remains active', {
-        ttlMs: SIGNAL_RESERVATION_TTL_MS,
-        error: error.message
-      });
-    }
-  }
-
-  async getTradetronSnapshotRiskState() {
-    if (!CONFIG.tradetronDeveloperApiKey || !this.tradetronDeveloperApi.isConfigured()) {
-      return {
-        configured: false, trusted: null, reason: 'DEVELOPER_API_NOT_CONFIGURED',
-        openPositions: [], positionCount: null, lastSuccessAt: null, ageMs: null
-      };
-    }
-    const now = Date.now();
-    if (this.lastTradetronSnapshotRiskState &&
-        now - this.lastTradetronSnapshotRiskStateAt < 10000) {
-      return this.lastTradetronSnapshotRiskState;
-    }
-    if (this.tradetronSnapshotRiskStateInFlight) return this.tradetronSnapshotRiskStateInFlight;
-
-    this.tradetronSnapshotRiskStateInFlight = (async () => {
-      let result;
-      try {
-        const [syncRows, snapshotRows] = await Promise.all([
-          db.select('dd_tradetron_developer_sync_state', 'id=eq.1&select=id,status,last_success_at,details'),
-          db.select('dd_tradetron_developer_snapshots', 'order=deployment_id.asc')
-        ]);
-        const syncState = Array.isArray(syncRows) ? syncRows[0] || null : null;
-        const ids = Array.isArray(syncState?.details?.deploymentIds)
-          ? syncState.details.deploymentIds.map(value => String(value))
-          : [];
-        const snapshots = (Array.isArray(snapshotRows) ? snapshotRows : []).filter(row =>
-          ids.includes(String(row?.deployment_id ?? ''))
-        );
-        result = buildTradetronSnapshotRiskState({
-          syncState,
-          deployments: snapshots,
-          now,
-          maxAgeMs: TRADETRON_SNAPSHOT_MAX_AGE_MS
-        });
-      } catch (error) {
-        result = {
-          configured: true, trusted: false, reason: 'SNAPSHOT_LOOKUP_FAILED',
-          openPositions: [], positionCount: null, lastSuccessAt: null, ageMs: null,
-          detail: String(error?.message || error).slice(0, 240)
-        };
-      }
-      this.lastTradetronSnapshotRiskState = result;
-      this.lastTradetronSnapshotRiskStateAt = Date.now();
-      return result;
-    })();
-    try {
-      return await this.tradetronSnapshotRiskStateInFlight;
-    } finally {
-      this.tradetronSnapshotRiskStateInFlight = null;
-    }
-  }
-
-  async getSignalOnlyPositions(openRows) {
-    let positions = Array.isArray(openRows) ? [...openRows] : [];
-    if (!CONFIG.signalOnly || !CONFIG.tradetronBridgeEnabled) return positions;
-
-    const snapshotSafety = await this.getTradetronSnapshotRiskState();
-    this.lastTradetronEntrySafety = snapshotSafety;
-    if (snapshotSafety.trusted !== true) {
-      if (Date.now() - this.lastTradetronEntrySafetyLogAt >= 60000) {
-        this.lastTradetronEntrySafetyLogAt = Date.now();
-        await this.log('WARN', 'New Tradetron entries blocked: Developer API position snapshot is not trusted', {
-          reason: snapshotSafety.reason,
-          lastSuccessAt: snapshotSafety.lastSuccessAt,
-          ageMs: snapshotSafety.ageMs,
-          detail: snapshotSafety.detail || null,
-          note: 'Read-only position snapshots are used only for duplicate-entry safety, never as fills or exit confirmations'
-        });
-      }
-      return null;
-    }
-
-    if (snapshotSafety.configured && snapshotSafety.trusted) {
-      const occupiedSymbols = new Set(positions
-        .filter(row => Math.abs(Number(row?.qty) || 0) > 0)
-        .map(row => String(row?.symbol || '').toUpperCase()));
-      const snapshotOnly = snapshotSafety.openPositions.filter(position =>
-        !occupiedSymbols.has(String(position.symbol || '').toUpperCase())
-      );
-      positions = positions.concat(snapshotOnly);
-    }
-
-    try {
-      const cutoff = new Date(Date.now() - SIGNAL_RESERVATION_TTL_MS).toISOString();
-      const pendingSignals = await db.select(
-        'dd_orders',
-        'order_type=eq.tradetron_signal&state=in.(PENDING,SIGNAL_SENT)' +
-          '&updated_at=gte.' + encodeURIComponent(cutoff) +
-          '&select=symbol,side,strategy,size,execution_id,client_order_id,created_at,updated_at,state' +
-          '&order=updated_at.desc&limit=500'
-      );
-      return withSignalReservations(positions, pendingSignals || []);
-    } catch (error) {
-      await this.log('ERROR', 'Tradetron slot reservation lookup failed; new entries blocked', {
-        error: error.message
-      });
-      return null;
-    }
-  }
-
-  async recordGlobalPositionCapBlock(candidate, decision) {
-    const symbol = String(candidate?.signal?.symbol || candidate?.item?.ticker?.symbol || '').toUpperCase();
-    const strategy = String(candidate?.strategy || '').toUpperCase();
-    const reason = decision?.reason || 'global_position_count_untrusted';
-    const message = reason === 'global_position_cap_reached'
-      ? 'Signal ' + symbol + ' blocked by global cap: openCount=' +
-        decision.openCount + '/' + decision.maxOpenPositions
-      : 'Signal ' + symbol + ' blocked because global position count is not trusted';
-
-    if (candidate?.signal && typeof candidate.signal === 'object') {
-      const priorReasons = Array.isArray(candidate.signal.blocked) ? candidate.signal.blocked : [];
-      candidate.signal.blocked = [...new Set([...priorReasons, reason])];
-      candidate.signal.ready = false;
-    }
-
-    // Persist the gate reason to the live signal cache so the UI explains the
-    // block. This write is diagnostic only; the gate remains fail-closed if it fails.
-    try {
-      const cacheKey = symbol + ':' + strategy;
-      const blockedReasons = Array.isArray(candidate?.signal?.blocked)
-        ? candidate.signal.blocked : [reason];
-      await db.update(
-        'dd_signal_cache',
-        'cache_key=eq.' + encodeURIComponent(cacheKey),
-        { ready: false, blocked_reasons: [...new Set([...blockedReasons, reason])], cached_at: iso() }
-      );
-    } catch (error) {
-      await this.log('ERROR', 'Global position cap block could not be persisted to signal cache', {
-        symbol, strategy, reason, error: String(error?.message || error).slice(0, 240)
-      });
-    }
-
-    const logKey = [symbol, strategy, reason, decision?.openCount ?? 'UNKNOWN', decision?.maxOpenPositions ?? 20].join(':');
-    if (!this.globalPositionCapLogged.has(logKey)) {
-      this.globalPositionCapLogged.add(logKey);
-      await this.log('WARN', message, {
-        symbol,
-        strategy,
-        reason,
-        openCount: decision?.openCount ?? null,
-        maxOpenPositions: decision?.maxOpenPositions ?? 20,
-        snapshotReason: decision?.snapshotReason || null,
-        lastSuccessAt: decision?.lastSuccessAt || null,
-        source: 'trusted Tradetron Developer API snapshot',
-        failClosed: true
-      });
-    }
-  }
-
-  async manageTradetronPositions(rows, settings = {}) {
-    if (!CONFIG.signalOnly || !CONFIG.tradetronBridgeEnabled) return;
-    const marketAge = Date.now() - Math.max(this.lastTickerFetch || 0, this.lastTickAt || 0);
-    if (marketAge > 90000) {
-      await this.log('WARN', 'Tradetron exit monitor skipped because market data is stale', { marketAgeMs: marketAge });
-      return;
-    }
-
-    const now = Date.now();
-    const timeoutMs = Math.max(1, n(settings.max_hold_minutes || 240)) * 60000;
-    for (const row of Array.isArray(rows) ? rows : []) {
-      const symbol = String(row.symbol || '').toUpperCase();
-      const strategy = String(row.strategy || '').toUpperCase();
-      const qty = Math.abs(n(row.qty));
-      const sideValue = String(row.side || '').toUpperCase();
-      const side = ['BUY', 'LONG'].includes(sideValue) ? 'BUY'
-        : ['SELL', 'SHORT'].includes(sideValue) ? 'SELL' : '';
-      // This manager intentionally handles only the existing fixed futures
-      // Signal Bridge. Options have separate instrument/hedge semantics.
-      if (row.origin !== 'TRADETRON' || qty <= 0 ||
-          !/^[A-Z0-9]+USD$/.test(symbol) || symbol === 'USD' ||
-          !['MOMENTUM', 'SCALPING'].includes(strategy) || !side) continue;
-
-      const existingReason = String(row.requested_exit_reason || '').toUpperCase();
-      const updatedAt = Date.parse(row.updated_at || 0) || 0;
-      if (existingReason.startsWith('BRIDGE_EXIT:')) continue;
-      if (existingReason && !existingReason.startsWith('BRIDGE_EXIT_PENDING:')) continue;
-      if (existingReason.startsWith('BRIDGE_EXIT_PENDING:') && now - updatedAt < 120000) continue;
-
-      const ticker = this.tickerMap.get(symbol);
-      const mark = n(ticker?.mark_price || ticker?.close || ticker?.price);
-      if (!(mark > 0)) continue;
-      const stop = n(row.stop_price);
-      const target = n(row.tp_price);
-      let reason = '';
-
-      if (side === 'BUY') {
-        if (stop > 0 && mark <= stop) reason = 'STOP_LOSS';
-        else if (target > 0 && mark >= target) reason = 'TAKE_PROFIT';
-      } else {
-        if (stop > 0 && mark >= stop) reason = 'STOP_LOSS';
-        else if (target > 0 && mark <= target) reason = 'TAKE_PROFIT';
-      }
-
-      const openedAt = Date.parse(row.opened_at || 0) || 0;
-      if (!reason && openedAt > 0 && now - openedAt >= timeoutMs) reason = 'TIMEOUT';
-      if (!reason) continue;
-
-      const bridge = this.getTradetronBridgeForSymbol(symbol);
-      if (!bridge || !bridge.isConfigured()) continue;
-      const executionId = String(row.execution_id || row.client_order_id || '');
-      try {
-        await db.update('dd_positions',
-          'execution_id=eq.' + encodeURIComponent(executionId),
-          { requested_exit_reason: 'BRIDGE_EXIT_PENDING:' + reason, current_price: mark, updated_at: iso() }
-        );
-        const result = await bridge.emitExit({ symbol, side, reason, executionId });
-        if (!result.ok) {
-          // A confirmed non-success can be retried on the next loop.
-          await db.update('dd_positions',
-            'execution_id=eq.' + encodeURIComponent(executionId),
-            { requested_exit_reason: null, updated_at: iso() }
-          ).catch(() => {});
-          await this.log('ERROR', 'Tradetron exit signal was not accepted', {
-            symbol, side, qty, reason, executionId, response: result.response || null
-          });
-          continue;
-        }
-        await db.update('dd_positions',
-          'execution_id=eq.' + encodeURIComponent(executionId),
-          { requested_exit_reason: 'BRIDGE_EXIT:' + reason, current_price: mark, updated_at: iso() }
-        );
-        await this.log('INFO', 'Tradetron exit trigger sent from scanner risk monitor', {
-          symbol, side, qty, mark, stop, target, reason, executionId,
-          triggerKey: result.triggerKey || null
-        });
-      } catch (error) {
-        // Leave the pending marker for two minutes: the request may have
-        // reached Tradetron even if the network response was lost.
-        await this.log('ERROR', 'Tradetron exit monitor failed closed', {
-          symbol, side, qty, reason, executionId, error: error.message
-        });
-      }
-    }
-  }
-
   async scanOnce() {
     if (!this.leaseManager.isHeld) {
       throw new Error('Trading lease is not confirmed; scan and entry processing fail closed');
     }
-    await this.expireStaleSignalReservations();
     const settings = { ...{
       enabled: true, auto_trade: true, emergency_stop: false, continuous_mode: true,
       max_open_positions: 20, risk_pct: 0.3, max_leverage: 3, score_min: 65,
@@ -6517,38 +5706,25 @@ export class DeltaEngine {
         error: error.message, symbol: settings.grid_symbol || 'ETHUSD'
       });
     }
-    // In production SIGNAL_ONLY mode, dd_positions are legacy scanner-owned
-    // execution records and must never be treated as live positions. Tradetron
-    // owns execution; actual Offline positions arrive through the Tradetron
-    // activity webhook and are exposed separately by the API.
-    let openRows = CONFIG.signalOnly ? await db.select('dd_positions', 'origin=eq.TRADETRON&qty=gt.0&order=updated_at.desc') : await db.select('dd_positions', 'qty=gt.0&order=updated_at.desc');
+    let openRows = CONFIG.signalOnly ? [] : await db.select('dd_positions', 'qty=gt.0&order=updated_at.desc');
     if (
       !CONFIG.signalOnly &&
       this.privateExecutionAvailable &&
       Date.now() - this.lastReconcile > 60000 &&
-      (!CONFIG.tradetronBridgeEnabled || (openRows || []).length)
+      true
     ) {
       try {
         await this.reconcile();
         this.lastReconcile = Date.now();
       } catch (e) {
         await this.log('WARN', 'Legacy Delta position reconciliation unavailable; direct engine remains fail-closed', {
-          error: e.message, bridge: CONFIG.tradetronBridgeEnabled
+          error: e.message
         });
       }
       openRows = await db.select('dd_positions', 'qty=gt.0&order=updated_at.desc');
     }
-    // Tradetron exit/risk sync remains the fallback when direct Testnet is disabled.
-    if (CONFIG.signalOnly && CONFIG.deltaExecutionMode !== 'testnet') {
-      await this.manageTradetronPositions(openRows || [], settings);
-    }
-    let riskPositions = openRows || [];
-    let reservationLookupFailed = false;
-    if (CONFIG.signalOnly && CONFIG.deltaExecutionMode !== 'testnet') {
-      const merged = await this.getSignalOnlyPositions(openRows || []);
-      if (Array.isArray(merged)) riskPositions = merged;
-      else reservationLookupFailed = true;
-    } else if (CONFIG.deltaExecutionMode === 'testnet') {
+    let riskPositions = CONFIG.signalOnly ? [] : (openRows || []);
+    if (CONFIG.deltaExecutionMode === 'testnet') {
       riskPositions = (account.positions || []).map(position => ({
         ...position,
         qty: Math.abs(n(position.qty ?? position.size)),
@@ -6563,18 +5739,7 @@ export class DeltaEngine {
     const positions = riskPositions;
     if (settings.enabled && settings.auto_trade && !settings.emergency_stop) {
       const candidates = [];
-      const gridStateForRouting = settings.grid_state && typeof settings.grid_state === 'object'
-        ? settings.grid_state : {};
-      const gridSymbolForRouting = String(settings.grid_symbol || 'ETHUSD').toUpperCase();
-      const gridPositionOpen = CONFIG.signalOnly && CONFIG.deltaExecutionMode !== 'testnet' &&
-        (Array.isArray(gridStateForRouting.positions) ? gridStateForRouting.positions : [])
-          .some(position => !!position?.bridgeExecutionId);
       for (const item of this.lastSignals) {
-        // Momentum/Scalping may use the same Tradetron template, but must not
-        // race a Grid position on the same netted futures symbol.
-        if (CONFIG.signalOnly && CONFIG.deltaExecutionMode !== 'testnet' &&
-            String(item.symbol || '').toUpperCase() === gridSymbolForRouting &&
-            (gridPositionOpen || settings.grid_bridge_action_this_cycle === true)) continue;
         const futuresChoices = [
           { strategy: 'MOMENTUM', signal: item.mom },
           { strategy: 'SCALPING', signal: item.scalp }
@@ -6598,46 +5763,13 @@ export class DeltaEngine {
         return (rank[b.strategy] || 0) - (rank[a.strategy] || 0);
       });
 
-      // The global cap is a final pre-route gate, separate from riskGate/openTrade
-      // and the existing duplicate-symbol blocker. It uses the same trusted
-      // Tradetron snapshot source as the dashboard and fails closed on unknown counts.
-      let baselineTrustedOpenCount = null;
-      let routedThisCycle = 0;
-      const testnetSymbolsRoutedThisCycle = new Set();
       for (const c of candidates) {
         const candidateSymbol = String(c.signal?.symbol || c.item?.symbol || '').toUpperCase();
         if (CONFIG.deltaExecutionMode === 'testnet' && testnetSymbolsRoutedThisCycle.has(candidateSymbol)) continue;
-        if (CONFIG.signalOnly && reservationLookupFailed) break;
-        let capDecision = { blocked: false, reason: null };
-        if (CONFIG.signalOnly && CONFIG.tradetronBridgeEnabled && CONFIG.deltaExecutionMode !== 'testnet') {
-          const snapshotSafety = await this.getTradetronSnapshotRiskState();
-          this.lastTradetronEntrySafety = snapshotSafety;
-          if (snapshotSafety?.trusted === true &&
-              Number.isSafeInteger(snapshotSafety.positionCount) &&
-              snapshotSafety.positionCount >= 0 &&
-              baselineTrustedOpenCount === null) {
-            baselineTrustedOpenCount = snapshotSafety.positionCount;
-          }
-
-          capDecision = evaluateGlobalPositionCap({
-            snapshotSafety,
-            settings,
-            envOverride: process.env.MAX_OPEN_POSITIONS_CAP,
-            baselineOpenCount: baselineTrustedOpenCount,
-            routedThisCycle
-          });
-          if (capDecision.blocked) {
-            await this.recordGlobalPositionCapBlock(c, capDecision);
-            continue;
-          }
-          this.globalPositionCapLogged.clear();
-        }
         const freshAccount = await this.accountSnapshot(settings);
-        const storedPositions = CONFIG.deltaExecutionMode === 'testnet'
+        const storedPositions = CONFIG.deltaExecutionMode === 'testnet' || CONFIG.signalOnly
           ? []
-          : CONFIG.signalOnly
-            ? await db.select('dd_positions', 'origin=eq.TRADETRON&qty=gt.0&order=updated_at.desc')
-            : await db.select('dd_positions', 'qty=gt.0&order=updated_at.desc');
+          : await db.select('dd_positions', 'qty=gt.0&order=updated_at.desc');
         const freshPositions = CONFIG.deltaExecutionMode === 'testnet'
           ? (freshAccount.positions || []).map(position => ({
               ...position,
@@ -6645,24 +5777,11 @@ export class DeltaEngine {
               side: position.side || (n(position.size) < 0 ? 'SELL' : 'BUY')
             }))
           : CONFIG.signalOnly
-            ? await this.getSignalOnlyPositions(storedPositions || [])
+            ? []
             : (storedPositions || []);
-        if (!Array.isArray(freshPositions)) {
-          reservationLookupFailed = true;
-          break;
-        }
-        const routeAttempt = await routeUnlessGlobalPositionCapBlocked(
-          capDecision,
-          () => this.openTrade(c.item, c.strategy, c.signal, freshAccount, settings, freshPositions, trades)
-        );
-        if (routeAttempt.blocked) {
-          await this.recordGlobalPositionCapBlock(c, { ...capDecision, blocked: true, reason: routeAttempt.reason });
-          continue;
-        }
-        const opened = routeAttempt.result;
+        const opened = await this.openTrade(c.item, c.strategy, c.signal, freshAccount, settings, freshPositions, trades);
         if (opened) {
           if (CONFIG.deltaExecutionMode === 'testnet') testnetSymbolsRoutedThisCycle.add(candidateSymbol);
-          if (CONFIG.signalOnly && CONFIG.tradetronBridgeEnabled && CONFIG.deltaExecutionMode !== 'testnet') routedThisCycle++;
           await sleep(1000);
         }
       }
