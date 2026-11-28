@@ -7,8 +7,6 @@ Delta India market scanner and Demo/Testnet-only execution worker. The supported
 - **Supabase** — PostgreSQL database, settings, signal cache, worker heartbeat, execution ledger and history.
 - **Delta Exchange India** — exchange integration only: public production market data is read-only; private order execution is restricted to the pinned India Testnet endpoint. Delta is the exchange, not a hosting provider.
 
-No Vercel, Railway, Tradetron, Telegram, Discord, Google, or other hosting/notification platform is required by this project.
-
 ## Runtime architecture
 
 | Component | Platform | Purpose |
