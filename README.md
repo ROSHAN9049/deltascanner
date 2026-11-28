@@ -58,7 +58,7 @@ Never put Supabase service-role keys, engine secrets, or Delta private credentia
 
 Apply reviewed SQL migrations to the existing Supabase project. GitHub commits do not apply migrations automatically. Use the repository's migration workflow only after reviewing the exact migration and explicitly confirming its action.
 
-Historical database migration files and existing trading/IV history are retained. Platform cleanup must not drop tables, truncate rows, or delete historical records.
+Existing Supabase trading/IV history is retained. Retired third-party migration files have been removed from the fresh-project migration path; this does not drop tables or delete rows in an already-provisioned Supabase project. Platform cleanup must not drop tables, truncate rows, or delete historical records.
 
 ## Development and checks
 
