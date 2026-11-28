@@ -74,6 +74,7 @@ create table if not exists public.dd_positions (
   entry_price numeric not null,
   current_price numeric,
   stop_price numeric,
+  initial_risk numeric,
   tp1_price numeric,
   tp_price numeric,
   initial_qty numeric not null,
