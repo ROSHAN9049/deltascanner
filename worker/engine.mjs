@@ -11,6 +11,7 @@ import { buildTradetronSnapshotRiskState, TRADETRON_SNAPSHOT_MAX_AGE_MS } from '
 import { indiaDateKey } from '../src/date-utils.js';
 import { createGridState, evaluateGridTick, setGridVerifiedPool } from './grid-strategy.mjs';
 import { screenGridMarket } from '../shared/grid-market-screener.js';
+import { selectActionableSignalRows, selectChangedSignalRows, marketMetadataFingerprint } from './minimal-persistence-policy.mjs';
 
 import { CANDLE_WARMUP_BATCH_SIZE, CANDLE_WARMUP_RETRY_MS, CANDLE_TESTNET_WARMUP_BATCH_SIZE, CANDLE_TESTNET_WARMUP_CONCURRENCY, CANDLE_TESTNET_WARMUP_RETRY_MS, planCandleWarmup } from './candle-warmup.mjs';
 import { shouldWriteMarketCache } from './market-cache-policy.mjs';
@@ -371,6 +372,8 @@ export class DeltaEngine {
     this.lastOptionsTestnetDiagnostics = null;
     this.lastSignals = [];
     this.lastOptionSignals = [];
+    this.signalCacheFingerprints = new Map();
+    this.marketCacheFingerprints = new Map();
     this.optionTickerMap = new Map();
     this.optionsRegimeCandleCache = new Map();
     this.optionProductMap = new Map();
@@ -1862,13 +1865,16 @@ export class DeltaEngine {
     this.lastTickerFetch = Date.now();
   }
 
-  async cacheMarketState() {
-    // This persists dashboard-facing market metadata only. Trading calculations
-    // continue to use the independently refreshed in-memory ticker/candle data.
-    // Avoid sending the full contract universe to Supabase on every ticker refresh.
-    if (!shouldWriteMarketCache(this.lastMarketCacheWrite, Date.now())) return;
+  async cacheMarketState(signalSymbols = []) {
+    // Persist only market metadata for symbols that produced a confirmed,
+    // risk-approved signal. The scanner and all strategies continue to use
+    // live in-memory tickers/candles; quote churn is never written here.
+    const requested = new Set((Array.isArray(signalSymbols) ? signalSymbols : [])
+      .map(value => String(value || '').trim().toUpperCase())
+      .filter(value => /^[A-Z0-9]+USD$/.test(value)));
+    if (!requested.size) return 0;
     const rows = [...this.tickerMap.values()]
-      .sort((a, b) => n(b.turnover_usd || b.turnover) - n(a.turnover_usd || a.turnover))
+      .filter(ticker => requested.has(String(ticker?.symbol || '').toUpperCase()))
       .map((ticker, index) => {
         const p = this.productMap.get(ticker.symbol) || {};
         const bid = n(ticker.quotes?.best_bid ?? ticker.best_bid);
@@ -1876,7 +1882,6 @@ export class DeltaEngine {
         const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : 0;
         return {
           symbol: ticker.symbol,
-          // dd_market_cache stores the public market-data product ID; Testnet execution IDs stay separate.
           product_id: n(p.marketDataProductId ?? p.id),
           contract_type: p.contract_type || 'perpetual_futures',
           state: p.state || 'live',
@@ -1913,10 +1918,13 @@ export class DeltaEngine {
           }
         };
       });
-    await db.upsertMany('dd_market_cache', rows, 'symbol');
-    await this.removeStaleUniverseRows('dd_market_cache', rows.map(row => row.symbol));
-    this.lastMarketCacheWrite = Date.now();
-    await this.log('INFO', 'Full Delta market cache refreshed', { perpetuals: rows.length });
+    const changed = rows.filter(row =>
+      this.marketCacheFingerprints.get(row.symbol) !== marketMetadataFingerprint(row)
+    );
+    if (!changed.length) return 0;
+    await db.upsertMany('dd_market_cache', changed, 'symbol');
+    for (const row of changed) this.marketCacheFingerprints.set(row.symbol, marketMetadataFingerprint(row));
+    return changed.length;
   }
 
   async removeStaleUniverseRows(table, symbols) {
@@ -3755,7 +3763,7 @@ export class DeltaEngine {
   }
 
   async persistSignalHistorySafely(rows) {
-    const candidates = Array.isArray(rows) ? rows : [];
+    const candidates = selectActionableSignalRows(rows);
     if (!candidates.length) return 0;
     try {
       return await this.insertSignalHistoryBatch(candidates);
@@ -4484,12 +4492,14 @@ export class DeltaEngine {
       const key = symbol.endsWith('USD') ? symbol.slice(0, -3) : symbol;
       item.options = byUnderlying.get(key) || {};
     }
-    await db.upsertMany('dd_signal_cache', signalCacheRows, 'cache_key');
-    // Notification-only side effect: use the fully gated cache rows and never feed results back into routing.
+    const changedSignalCacheRows = selectChangedSignalRows(signalCacheRows, this.signalCacheFingerprints);
+    if (changedSignalCacheRows.length) {
+      await db.upsertMany('dd_signal_cache', changedSignalCacheRows, 'cache_key');
+    }
+    // Notification-only side effect remains fed by the complete in-memory scan.
     void this.telegramSignalAlerts.observe(signalCacheRows).catch(error => {
       console.warn('[Telegram] Confirmed signal observer failed; scanner continues:', safeMaintenanceError(error));
     });
-    await this.removeStaleUniverseRows('dd_signal_cache', signalCacheRows.map(row => row.symbol));
 
     const optionCache = selectBestOptionCandidates(optionSignals);
     const optionSnapshotAt = iso();
@@ -4581,13 +4591,13 @@ export class DeltaEngine {
         maxRiskPerSpread: s.maxRiskPerSpread ?? null
       }
     }));
+    const changedOptionCacheRows = selectChangedSignalRows(optionCacheRows, this.signalCacheFingerprints);
     try {
-      await replaceOptionCacheSnapshot(optionCacheRows, {
-        remove: db.remove,
-        upsertMany: db.upsertMany
-      });
-      await this.log('INFO', 'Options candidate cache replaced with a complete scan snapshot', {
-        candidateRows: optionCacheRows.length,
+      if (changedOptionCacheRows.length) {
+        await db.upsertMany('dd_option_cache', changedOptionCacheRows, 'cache_key');
+      }
+      await this.log('INFO', 'Options actionable-signal cache updated only on state transition', {
+        candidateRows: changedOptionCacheRows.length,
         cachedAt: optionSnapshotAt,
         cacheOnly: true,
         orderRoutingAttempted: false
@@ -4595,7 +4605,6 @@ export class DeltaEngine {
     } catch (error) {
       // Best-effort clear prevents a failed partial refresh from leaving old
       // contracts mixed with a newer candidate batch. The UI also rejects stale rows.
-      await db.remove('dd_option_cache', 'cache_key=not.is.null').catch(() => {});
       await this.log('WARN', 'Options candidate cache replacement failed; cached rows remain untrusted', {
         candidateRows: optionCacheRows.length,
         error: String(error?.message || error).slice(0, 240),
@@ -4605,6 +4614,13 @@ export class DeltaEngine {
     }
 
     this.lastSignals = out;
+    const marketSignalSymbols = [
+      ...changedSignalCacheRows.map(row => row.symbol),
+      ...changedOptionCacheRows.map(row => String(row.underlying || '').toUpperCase().replace(/USD$/, '') + 'USD')
+    ];
+    await this.cacheMarketState(marketSignalSymbols).catch(error => {
+      console.warn('[MarketCache] Signal-triggered metadata persistence failed; live scan continues:', safeMaintenanceError(error));
+    });
     await this.logDedupStatsIfDue();
   }
 
@@ -6453,9 +6469,6 @@ export class DeltaEngine {
     if (Date.now() - this.lastTickerFetch > 30000 || !this.tickerMap.size) {
       await this.refreshTickers();
       await this.persistMarketTick();
-      await this.cacheMarketState();
-    } else {
-      await this.cacheMarketState();
     }
     await this.refreshCandleWarmup();
     await this.refreshHourlyTrendCandles();
