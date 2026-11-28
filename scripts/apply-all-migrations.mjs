@@ -8,11 +8,7 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 // Keep this list explicit and in dependency order. The base schema must run first.
 const MIGRATIONS = [
   'db/schema.sql',
-  'src/ledger/migrations/001_position_ledger.sql',
-  'db/migrations/20261010151000_tradetron_event_processing.sql',
   'db/migrations/20261011055500_secure_open_positions_summary_view.sql',
-  'db/migrations/20261012080000_tradetron_developer_api_sync.sql',
-  'db/migrations/20261013090000_tradetron_developer_notifications_history.sql',
   'db/migrations/20261016000000_postgrest_schema_refresh.sql',
   'db/migrations/20261024100000_delta_testnet_positions.sql',
   'db/migrations/20261026120000_delta_position_external_close.sql',
@@ -59,15 +55,7 @@ const EXPECTED_TABLES = [
   'dd_paper_trades',
   'dd_engine_logs',
   'dd_engine_lease',
-  'dd_tradetron_events',
-  'position_ledger',
-  'webhook_events',
   'system_meta',
-  'dd_tradetron_developer_snapshots',
-  'dd_tradetron_developer_sync_state',
-  'dd_tradetron_developer_notifications',
-  'dd_tradetron_developer_notification_sync_state',
-  'dd_tradetron_developer_pnl_history',
   'dd_shadow_signals',
   'dd_guarded_auto_reservations'
 ];
@@ -150,7 +138,7 @@ async function main() {
 
     // Load the adapter only after the environment guard: its module validates
     // DATABASE_URL during initialization.
-    const adapter = await import('../src/ledger/pg-adapter.mjs');
+    const adapter = await import('./supabase-pg-adapter.mjs');
     const { pool } = adapter;
     closePool = adapter.closePool;
 
