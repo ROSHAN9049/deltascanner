@@ -42,3 +42,19 @@ export function marketMetadataFingerprint(row) {
     row?.position_notional_limit, row?.active, row?.details
   ]);
 }
+
+export function selectInactiveSignalCacheKeys(rows, fingerprints) {
+  const state = fingerprints instanceof Map ? fingerprints : new Map();
+  const current = new Map((Array.isArray(rows) ? rows : []).map(row => [
+    String(row.cache_key || [row.symbol, row.strategy].join(':')), row
+  ]));
+  const inactive = [];
+  for (const key of state.keys()) {
+    const row = current.get(key);
+    if (!row || !isActionableSignalRow(row)) {
+      inactive.push(key);
+      state.delete(key);
+    }
+  }
+  return inactive;
+}
