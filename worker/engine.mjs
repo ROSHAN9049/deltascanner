@@ -41,6 +41,7 @@ import { createGuardedAuto } from './execution/guarded-auto.mjs';
 import { closeTrackedPosition, parseEnrolledPositionIds, resolveExitLifecycleBoundary, runAutomaticPositionExitCycle } from './execution/exit-lifecycle.mjs';
 import { projectCanonicalDeltaBrackets } from './execution/delta-position-projection.mjs';
 import { resolveBracketChildOrderIds } from './execution/bracket-child-order-ids.mjs';
+import { resolveInitialPositionRisk, calculateFavorableTrailingStop } from './execution/momentum-trailing-stop.mjs';
 import { manageDeltaTestnetMultiGrid } from './execution/delta-multi-grid-engine.mjs';
 import { calculateAutoGridRange, calculateAtrGridRange, hasGridAutoRangeExposure, isAutoGridRangeRefreshDue, isGridAtrSnapshotRefreshRequired, selectLatestCompletedDailyCandle, utcDayKey } from '../shared/grid-auto-range.js';
 import { assertDirectDeltaExecutionMode, getExecutionRouteBlockReason, DELTA_TESTNET_FUTURES_ALLOWLIST, isAllowedDeltaTestnetFutureSymbol, isEligibleDeltaTestnetPerpetualProduct, isMarketTickFresh, canStartWorkerInExecutionProfile } from './execution/execution-route-policy.mjs';
@@ -5699,7 +5700,19 @@ export class DeltaEngine {
     }
     const mark = n(exchangePosition.mark_price || this.tickerMap.get(row.symbol)?.mark_price || row.current_price);
     const entryPrice = n(row.entry_price);
-    const originalRisk = Math.abs(entryPrice - n(row.stop_price));
+    // Preserve the entry-time risk independently from the live SL. Once SL
+    // moves to breakeven, deriving risk from stop_price would collapse it to 0.
+    const originalRisk = resolveInitialPositionRisk({
+      entryPrice,
+      initialRisk: row.initial_risk,
+      initialStopPrice: row.stop_price
+    });
+    if (!(n(row.initial_risk) > 0) && originalRisk > 0) {
+      await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
+        initial_risk: originalRisk, updated_at: iso()
+      });
+      row.initial_risk = originalRisk;
+    }
     const atBreakeven = Math.abs(n(row.stop_price) - entryPrice) <= Math.max(
       n(this.productMap.get(row.symbol)?.tick_size) || 0, entryPrice * 1e-8
     );
@@ -5725,7 +5738,7 @@ export class DeltaEngine {
         });
         row.stop_price = breakeven;
         await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
-          qty, current_price: mark, stop_price: breakeven, updated_at: iso()
+          qty, current_price: mark, stop_price: breakeven, initial_risk: originalRisk, updated_at: iso()
         });
         await this.log('INFO', 'Position reached +0.5R; exchange SL moved to breakeven and verified', {
           symbol: row.symbol, executionId: row.execution_id, side: row.side,
@@ -5761,23 +5774,34 @@ export class DeltaEngine {
         bracket_stop_trigger_method: 'mark_price'
       });
       await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
-        qty, tp1_done: true, stop_price: rounded, current_price: mark, updated_at: iso()
+        qty, tp1_done: true, stop_price: rounded, initial_risk: originalRisk, current_price: mark, updated_at: iso()
       });
       await this.log('INFO', 'TP1 detected; stop moved to break-even plus fees', { symbol: row.symbol, qty, stop: rounded });
       return;
     }
     let stop = n(row.stop_price);
     if (row.tp1_done && originalRisk > 0) {
-      const candidate = row.side === 'BUY' ? mark - originalRisk : mark + originalRisk;
-      const favorable = row.side === 'BUY' ? candidate > stop : candidate < stop;
-      if (favorable) {
+      const candidate = calculateFavorableTrailingStop({
+        side: row.side,
+        markPrice: mark,
+        initialRisk: originalRisk,
+        currentStopPrice: stop
+      });
+      if (candidate !== null) {
         const rounded = roundTick(candidate, n(this.productMap.get(row.symbol)?.tick_size));
-        await this.adapter.editBracket({
-          id: Number(row.entry_order_id), product_id: row.product_id,
-          bracket_stop_loss_price: String(rounded),
-          bracket_stop_trigger_method: 'mark_price'
-        });
-        stop = rounded;
+        const stillTightens = row.side === 'BUY' ? rounded > stop : rounded < stop;
+        if (stillTightens) {
+          await this.adapter.editBracket({
+            id: Number(row.entry_order_id), product_id: row.product_id,
+            bracket_stop_loss_price: String(rounded),
+            bracket_stop_trigger_method: 'mark_price'
+          });
+          stop = rounded;
+          await this.log('INFO', 'Trailing SL tightened using immutable entry risk', {
+            symbol: row.symbol, executionId: row.execution_id, side: row.side,
+            mark, initialRisk: originalRisk, previousStop: n(row.stop_price), stopPrice: rounded
+          });
+        }
       }
     }
     await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
