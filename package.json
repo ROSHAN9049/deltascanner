@@ -13,8 +13,6 @@
     "lint": "eslint . --max-warnings=0",
     "test": "node --test tests/*.test.mjs && node scripts/test-retention.mjs",
     "test:smoke": "node tests/smoke.test.mjs",
-    "smoke:ledger": "node scripts/smoke-ledger.mjs",
-    "db:migrate": "node scripts/apply-migration.mjs",
     "btc:regime:compare": "node scripts/btc-regime-compare.mjs",
     "db:diagnose-disk": "node scripts/diagnose-disk.mjs",
     "options:iv:seed": "node scripts/backfill-iv-history.mjs",
