@@ -34,7 +34,8 @@ const MIGRATIONS = [
   'db/migrations/20261121000200_iv_history_observed_at_idx.sql',
   'db/migrations/20261124000100_options_paper_trades.sql',
   'db/migrations/20261124000200_options_paper_spread_columns.sql',
-  'db/migrations/20261128000100_guarded_auto.sql'
+  'db/migrations/20261128000100_guarded_auto.sql',
+  'db/migrations/20261128000200_persist_initial_position_risk.sql'
 ];
 
 // These are the four "already exists" SQLSTATEs explicitly approved for skipping.
