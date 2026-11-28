@@ -160,16 +160,16 @@ export async function releaseGuardedAutoEntry({ clientOrderId, state = 'RELEASED
     (result && typeof result === 'object' && result.release_guarded_auto_entry === true);
 }
 
-// Database diagnostic persistence is hard-limited to ERROR/FATAL. LOG_LEVEL cannot
-// lower this threshold; INFO/WARN remain stdout-only to protect Free-tier ingestion.
+// Persist only warnings/errors and explicit successful trade lifecycle events.
+// Heartbeats, polling, diagnostics and ordinary INFO/DEBUG remain console-only.
 export async function log(level, message, data) {
   const normalized = String(level || '').trim().toUpperCase();
-  const severity = ({ DEBUG: 10, INFO: 20, NOTICE: 25, WARN: 30, WARNING: 30, ERROR: 40, FATAL: 50 })[normalized] ?? 40;
-  // Worker heartbeat is safety-critical dashboard telemetry, not general diagnostic noise.
-  // Persist this single INFO event so the dashboard can verify execution mode and freshness;
-  // all other INFO/WARN messages remain stdout-only for Free-tier ingestion control.
-  const isWorkerHeartbeat = normalized === 'INFO' &&
-    String(message || '').startsWith('Worker heartbeat scan ');
-  if (severity < 40 && !isWorkerHeartbeat) return;
+  const text = String(message || '');
+  const isImportantSeverity = ['WARN', 'WARNING', 'ERROR', 'FATAL'].includes(normalized);
+  const isSuccessfulTrade = normalized === 'INFO' && (
+    data?.tradeSuccess === true ||
+    /\b(TRADE_EXECUTED|TRADE_CLOSED|POSITION_OPENED|POSITION_CLOSED|ORDER_FILLED|FILL_CONFIRMED)\b/i.test(text)
+  );
+  if (!isImportantSeverity && !isSuccessfulTrade) return;
   try { await insert('dd_engine_logs', { level: normalized || 'ERROR', message, data: data || null }); } catch {}
 }
