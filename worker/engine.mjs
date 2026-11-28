@@ -4492,11 +4492,14 @@ export class DeltaEngine {
       const key = symbol.endsWith('USD') ? symbol.slice(0, -3) : symbol;
       item.options = byUnderlying.get(key) || {};
     }
-    const inactiveSignalCacheKeys = selectInactiveSignalCacheKeys(signalCacheRows, this.signalCacheFingerprints);
+    const inactiveSignalCacheKeys = selectInactiveSignalCacheKeys(signalCacheRows, new Map(this.signalCacheFingerprints));
     for (const key of inactiveSignalCacheKeys) {
-      await db.remove('dd_signal_cache', 'cache_key=eq.' + encodeURIComponent(key)).catch(error => {
+      try {
+        await db.remove('dd_signal_cache', 'cache_key=eq.' + encodeURIComponent(key));
+        this.signalCacheFingerprints.delete(key);
+      } catch (error) {
         console.warn('[SignalCache] Could not clear inactive cache row:', safeMaintenanceError(error));
-      });
+      }
     }
     const changedSignalCacheRows = selectChangedSignalRows(signalCacheRows, new Map(this.signalCacheFingerprints));
     if (changedSignalCacheRows.length) {
@@ -4598,11 +4601,14 @@ export class DeltaEngine {
         maxRiskPerSpread: s.maxRiskPerSpread ?? null
       }
     }));
-    const inactiveOptionCacheKeys = selectInactiveSignalCacheKeys(optionCacheRows, this.optionCacheFingerprints);
+    const inactiveOptionCacheKeys = selectInactiveSignalCacheKeys(optionCacheRows, new Map(this.optionCacheFingerprints));
     for (const key of inactiveOptionCacheKeys) {
-      await db.remove('dd_option_cache', 'cache_key=eq.' + encodeURIComponent(key)).catch(error => {
+      try {
+        await db.remove('dd_option_cache', 'cache_key=eq.' + encodeURIComponent(key));
+        this.optionCacheFingerprints.delete(key);
+      } catch (error) {
         console.warn('[OptionsCache] Could not clear inactive cache row:', safeMaintenanceError(error));
-      });
+      }
     }
     const changedOptionCacheRows = selectChangedSignalRows(optionCacheRows, new Map(this.optionCacheFingerprints));
     try {
