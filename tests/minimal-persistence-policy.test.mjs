@@ -31,3 +31,15 @@ test('market metadata fingerprint ignores changing quote fields', () => {
   assert.equal(marketMetadataFingerprint(a), marketMetadataFingerprint(b));
   assert.notEqual(marketMetadataFingerprint(a), marketMetadataFingerprint({ ...b, state: 'suspended' }));
 });
+
+test('inactive signals are removed from the process-local cache state', async () => {
+  const { selectInactiveSignalCacheKeys } = await import('../worker/minimal-persistence-policy.mjs');
+  const state = new Map([['BTCUSD:MOMENTUM', 'confirmed'], ['ETHUSD:SCALPING', 'confirmed']]);
+  const inactive = selectInactiveSignalCacheKeys([
+    { cache_key: 'BTCUSD:MOMENTUM', stage: 'CONFIRMED', side: 'BUY', ready: true },
+    { cache_key: 'ETHUSD:SCALPING', stage: 'SETUP', side: 'BUY', ready: false }
+  ], state);
+  assert.deepEqual(inactive, ['ETHUSD:SCALPING']);
+  assert.equal(state.has('BTCUSD:MOMENTUM'), true);
+  assert.equal(state.has('ETHUSD:SCALPING'), false);
+});
