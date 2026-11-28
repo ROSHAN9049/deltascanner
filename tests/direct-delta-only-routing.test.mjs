@@ -60,7 +60,6 @@ test('worker routing is wired to the direct-only policy', () => {
 
   assert.doesNotMatch(index, /Tradetron signal bridge is required in SIGNAL_ONLY mode/);
   assert.match(index, /public market scan-only/);
-  assert.match(config, /tradetronBridgeEnabled:\s*false/);
-  assert.match(config, /tradetronDynamicBridgeEnabled:\s*false/);
-  assert.match(config, /tradetronOptionsBridgeEnabled:\s*false/);
+  assert.doesNotMatch(config, /tradetron|telegram|railway|vercel|discord/i);
+  assert.doesNotMatch(engine, /TradetronBridge|tradetronRouteBlocker|emitEntry\(/i);
 });
