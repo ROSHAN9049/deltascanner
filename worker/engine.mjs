@@ -11,7 +11,7 @@ import { buildTradetronSnapshotRiskState, TRADETRON_SNAPSHOT_MAX_AGE_MS } from '
 import { indiaDateKey } from '../src/date-utils.js';
 import { createGridState, evaluateGridTick, setGridVerifiedPool } from './grid-strategy.mjs';
 import { screenGridMarket } from '../shared/grid-market-screener.js';
-import { selectActionableSignalRows, selectChangedSignalRows, marketMetadataFingerprint } from './minimal-persistence-policy.mjs';
+import { selectActionableSignalRows, selectChangedSignalRows, selectInactiveSignalCacheKeys, marketMetadataFingerprint } from './minimal-persistence-policy.mjs';
 
 import { CANDLE_WARMUP_BATCH_SIZE, CANDLE_WARMUP_RETRY_MS, CANDLE_TESTNET_WARMUP_BATCH_SIZE, CANDLE_TESTNET_WARMUP_CONCURRENCY, CANDLE_TESTNET_WARMUP_RETRY_MS, planCandleWarmup } from './candle-warmup.mjs';
 import { MIN_RAW_CANDLES_FOR_ATR, mergeCandleUpdate, normalizeCandleBatch, normalizeEpochSeconds, candleMaxAgeIntervals } from './candle-normalization.mjs';
@@ -4491,6 +4491,12 @@ export class DeltaEngine {
       const key = symbol.endsWith('USD') ? symbol.slice(0, -3) : symbol;
       item.options = byUnderlying.get(key) || {};
     }
+    const inactiveSignalCacheKeys = selectInactiveSignalCacheKeys(signalCacheRows, this.signalCacheFingerprints);
+    for (const key of inactiveSignalCacheKeys) {
+      await db.remove('dd_signal_cache', 'cache_key=eq.' + encodeURIComponent(key)).catch(error => {
+        console.warn('[SignalCache] Could not clear inactive cache row:', safeMaintenanceError(error));
+      });
+    }
     const changedSignalCacheRows = selectChangedSignalRows(signalCacheRows, new Map(this.signalCacheFingerprints));
     if (changedSignalCacheRows.length) {
       await db.upsertMany('dd_signal_cache', changedSignalCacheRows, 'cache_key');
@@ -4591,6 +4597,12 @@ export class DeltaEngine {
         maxRiskPerSpread: s.maxRiskPerSpread ?? null
       }
     }));
+    const inactiveOptionCacheKeys = selectInactiveSignalCacheKeys(optionCacheRows, this.signalCacheFingerprints);
+    for (const key of inactiveOptionCacheKeys) {
+      await db.remove('dd_option_cache', 'cache_key=eq.' + encodeURIComponent(key)).catch(error => {
+        console.warn('[OptionsCache] Could not clear inactive cache row:', safeMaintenanceError(error));
+      });
+    }
     const changedOptionCacheRows = selectChangedSignalRows(optionCacheRows, new Map(this.signalCacheFingerprints));
     try {
       if (changedOptionCacheRows.length) {
