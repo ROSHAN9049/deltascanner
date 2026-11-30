@@ -83,7 +83,7 @@ function fixture({ failProtection = false, existingStop = false } = {}) {
       const emergency = body.reduce_only === true && body.order_type === 'market_order' && !body.stop_order_type;
       const row = {
         id, product_id: body.product_id, product_symbol: 'BTCUSD', symbol: 'BTCUSD',
-        side: body.side, size: body.size, unfilled_size: emergency ? 0 : body.size,
+        side: body.side, order_type: body.order_type, size: body.size, unfilled_size: emergency ? 0 : body.size,
         state: emergency ? 'filled' : 'open', reduce_only: body.reduce_only === true,
         stop_order_type: body.stop_order_type || null, stop_price: body.stop_price || null,
         client_order_id: body.client_order_id
