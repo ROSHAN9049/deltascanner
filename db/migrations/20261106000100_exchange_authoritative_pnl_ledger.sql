@@ -1,5 +1,10 @@
 BEGIN;
 
+-- This migration maintains derived P&L projections only. It is not a retention
+-- job: dd_trades, dd_fills and dd_delta_positions are never deleted here.
+-- Signal/log/cache retention is exclusively allowlisted in migration
+-- 20261127000100; dd_iv_history retention remains deferred.
+
 ALTER TABLE public.dd_delta_positions
   ADD COLUMN IF NOT EXISTS realized_funding NUMERIC NULL,
   ADD COLUMN IF NOT EXISTS funding_verified BOOLEAN NOT NULL DEFAULT FALSE,
