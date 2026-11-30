@@ -430,13 +430,19 @@ export function analyseOption(ticker, underlying, strategy, cfg = {}) {
 }
 
 function trendFor5m(c) {
-  const e9 = ema(c, 9), e21 = ema(c, 21), e50 = ema(c, 50), p = n(closed(c).at(-1)?.close);
+  const candles = closed(c);
+  if (candles.length < 50) return 'INSUFFICIENT_DATA';
+  const e9 = ema(c, 9), e21 = ema(c, 21), e50 = ema(c, 50), p = n(candles.at(-1)?.close);
+  if (![e9, e21, e50, p].every(value => Number.isFinite(value) && value > 0)) return 'INSUFFICIENT_DATA';
   if (p > e9 && e9 > e21 && e21 > e50) return 'BULL';
   if (p < e9 && e9 < e21 && e21 < e50) return 'BEAR';
   return 'FLAT';
 }
 function trendFor15m(c) {
+  const candles = closed(c);
+  if (candles.length < 50) return 'INSUFFICIENT_DATA';
   const e9 = ema(c, 9), e21 = ema(c, 21), e50 = ema(c, 50);
+  if (![e9, e21, e50].every(value => Number.isFinite(value) && value > 0)) return 'INSUFFICIENT_DATA';
   if (e9 > e21 && e21 > e50) return 'BULL';
   if (e9 < e21 && e21 < e50) return 'BEAR';
   return 'FLAT';
@@ -479,6 +485,8 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
   const btcT5 = trendFor5m(btc5);
   const btcT15 = trendFor15m(btc15);
   const lastEntry = closedEntry.at(-1);
+  const candlesFresh = closedEntry.length >= (isScalping ? 20 : 30) &&
+    closed5.length >= 50 && closed15.length >= 50;
 
   const bullish = cfg.relaxedTrend === true
     ? (t5 === 'BULL' || (t5 === 'FLAT' && t15 === 'BULL'))
@@ -618,6 +626,8 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
 
   const hardReady =
     !!side &&
+    candlesFresh === true &&
+    closed15.length >= 50 &&
     normalizedScorePass &&
     !!price &&
     !!riskDistance &&
@@ -634,6 +644,9 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
   const stage = hardReady ? 'CONFIRMED' : (score >= 45 || side ? 'SETUP' : 'WATCH');
   const blocked = [];
 
+  if (t5 === 'INSUFFICIENT_DATA' || t15 === 'INSUFFICIENT_DATA') {
+    blocked.push('INSUFFICIENT_DATA: EMA50 warmup requires at least 50 closed candles');
+  }
   if (!side) {
     blocked.push('No directional trigger');
   } else {
@@ -687,6 +700,6 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
     contractValue: n(product.contract_value), tickSize: tick,
     notionalType: product.notional_type, maxLeverageNotional: n(product.max_leverage_notional),
     blocked, ready: hardReady,
-    candlesFresh: closedEntry.length >= (isScalping ? 20 : 30) && closed15.length >= 30 && closed5.length >= 30
+    candlesFresh
   };
 }
