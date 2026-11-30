@@ -4962,10 +4962,10 @@ export class DeltaEngine {
         const canonicalStrategy = String(canonical?.strategy || '').toUpperCase();
         const entryClientId = String(canonical?.client_order_id || '').toUpperCase();
         const engineClientIdStrategy = entryClientId.startsWith('DDM-') ? 'MOMENTUM'
-          : entryClientId.startsWith('DDS-') ? 'SCALPING' : null;
+          : (entryClientId.startsWith('DDS-') || entryClientId.startsWith('DDN-')) ? 'SCALPING' : null;
         if (!canonical?.id || !['MOMENTUM', 'SCALPING'].includes(canonicalStrategy) ||
             engineClientIdStrategy !== canonicalStrategy) {
-          throw new Error('Existing position lacks a verified DDM/DDS Engine entry identity; reversal blocked');
+          throw new Error('Existing position lacks a verified DDM/DDS/DDN Engine entry identity; reversal blocked');
         }
         const trackedPosition = {
           ...canonical,
@@ -5081,7 +5081,8 @@ export class DeltaEngine {
         return false;
       }
       const stableMinute = signalMinute.toString(36);
-      const entryCid = (strategy === 'MOMENTUM' ? 'DDM-' : 'DDS-') +
+      const entryPrefix = strategy === 'MOMENTUM' ? 'DDM-' : strategy === 'SCALPING' ? 'DDN-' : 'DDS-';
+      const entryCid = entryPrefix +
         String(signal.symbol || '').toUpperCase().slice(0, 10) + '-' + stableMinute;
       const priorTestnetOrders = await db.select(
         'dd_orders',
@@ -5739,7 +5740,7 @@ export class DeltaEngine {
     }
     // Sniper Scalping owns a fixed sweep-wick SL and fixed 3R exchange TP.
     // Do not move its stop to breakeven or ratchet it after partial fills.
-    if (String(row.strategy || '').toUpperCase() === 'SCALPING') {
+    if (String(row.client_order_id || row.execution_id || '').toUpperCase().startsWith('DDN-')) {
       await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
         qty, current_price: mark, updated_at: iso()
       });
@@ -5812,7 +5813,7 @@ export class DeltaEngine {
       const candidates = allOrders.filter(o => String(o.product_symbol || o.symbol) === symbol);
       const engineOrder = candidates.find(o => {
         const cid = String(o.client_order_id || '');
-        return /^(DDM|DDS|DDO)-/.test(cid) && o.reduce_only !== true;
+        return /^(DDM|DDS|DDN|DDO)-/.test(cid) && o.reduce_only !== true;
       });
       if (engineOrder) {
         const cid = String(engineOrder.client_order_id);
