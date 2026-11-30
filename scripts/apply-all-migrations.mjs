@@ -10,6 +10,8 @@ const MIGRATIONS = [
   'db/schema.sql',
   'db/migrations/20261011055500_secure_open_positions_summary_view.sql',
   'db/migrations/20261016000000_postgrest_schema_refresh.sql',
+  'db/migrations/20261017043000_api_derived_trade_strategy.sql',
+  'db/migrations/20261017090000_dd_orders_failure_diagnostics.sql',
   'db/migrations/20261024100000_delta_testnet_positions.sql',
   'db/migrations/20261026120000_delta_position_external_close.sql',
   'db/migrations/20261029100000_worker_lease_ownership.sql',
@@ -21,15 +23,21 @@ const MIGRATIONS = [
   'db/migrations/20261106000100_exchange_authoritative_pnl_ledger.sql',
   'db/migrations/20261107000100_add_trailing_grid_settings.sql',
   'db/migrations/20261109000100_adaptive_volatility_shadow_and_exit_reason.sql',
+  'db/migrations/20261109000200_options_cache_usd_market_data.sql',
   'db/migrations/20261109000300_regime_based_options_strategy.sql',
   'db/migrations/20261110000100_regime_options_iv_and_loss_settings.sql',
   'db/migrations/20261110000200_options_iv_history_and_canonical_pnl.sql',
   'db/migrations/20261110000300_iv_rank_grouping.sql',
+  'db/migrations/20261112120000_exit_lifecycle_enrollment_boundary.sql',
+  'db/migrations/20261114000100_options_iv_percentile_metrics.sql',
   'db/migrations/20261120000100_engine_log_message_latest_idx.sql',
   'db/migrations/20261121000100_position_fk_indexes.sql',
   'db/migrations/20261121000200_iv_history_observed_at_idx.sql',
+  'db/migrations/20261123000100_optimize_options_iv_group_metrics.sql',
+  'db/migrations/20261123000200_allow_unknown_options_market_regime.sql',
   'db/migrations/20261124000100_options_paper_trades.sql',
   'db/migrations/20261124000200_options_paper_spread_columns.sql',
+  'db/migrations/20261127000100_free_tier_retention_cron.sql',
   'db/migrations/20261128000100_guarded_auto.sql'
 ];
 
@@ -39,25 +47,19 @@ const ALREADY_EXISTS_CODES = new Set(['42P07', '42710', '42P06', '42701']);
 
 const EXPECTED_TABLES = [
   'dd_settings',
-  'dd_signals',
+  'dd_engine_lease',
   'dd_positions',
   'dd_orders',
-  'dd_delta_positions',
   'dd_trades',
   'dd_fills',
-  'dd_delta_fill_sync_state',
-  'dd_wallet_transactions',
-  'dd_wallet_transaction_sync_state',
-  'dd_signal_cache',
+  'dd_signals',
   'dd_market_cache',
+  'dd_signal_cache',
   'dd_option_cache',
-  'dd_option_positions',
-  'dd_paper_trades',
-  'dd_engine_logs',
-  'dd_engine_lease',
-  'system_meta',
-  'dd_shadow_signals',
-  'dd_guarded_auto_reservations'
+  'dd_daily_pnl',
+  'dd_rotation_ledger',
+  'dd_counters',
+  'dd_engine_logs'
 ];
 
 function sanitizeError(error) {
