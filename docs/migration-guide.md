@@ -1,67 +1,106 @@
 # Database Migration Guide
 
-This guide applies the SQL schema and migrations in `ROSHAN9049/deltascanner` to the PostgreSQL database referenced by the GitHub Actions repository secret `DATABASE_URL`. It is designed for the fresh Supabase project. The workflow is manual-only and requires typing `APPLY`.
+This guide describes the fresh-project PostgreSQL setup used by Delta Scanner. The only supported runtime infrastructure is GitHub, Hostless Cloud and Supabase. Apply schema changes through the manually triggered **Apply migrations** GitHub Actions workflow; do not paste database credentials into source, workflow inputs, issues, screenshots or chat.
 
-## 1. First-time setup on a fresh Supabase project
+## 1. Fresh Supabase setup
 
-1. Confirm the new Supabase project is running and copy its PostgreSQL connection string from Supabase.
-2. In GitHub, open **Settings → Secrets and variables → Actions** and make sure the repository secret named `DATABASE_URL` contains the new project's connection string.
-3. Do not put the connection string in source files, workflow inputs, documentation, or logs.
-4. Use the manual workflow described in section 3. It runs the base schema first, followed by the ordered migrations below.
-5. Review the workflow log and step summary for migration results and the final public-table inventory.
+1. Create or select the intended Supabase project.
+2. In GitHub repository **Settings → Secrets and variables → Actions**, set `DATABASE_URL` to that project's PostgreSQL connection string.
+3. Verify the secret is scoped to the intended repository/environment. Never print or commit its value.
+4. Open **Actions → Apply migrations → Run workflow**, type exactly `APPLY`, and start the run.
+5. Review the ordered migration log and final public-table inventory. A failed migration stops the run; fix the underlying error before retrying.
 
-The migration runner never prints the connection string. Files without an internal transaction are applied inside a transaction managed by the runner. The position-ledger migration keeps its existing internal `BEGIN;` / `COMMIT;` block.
+The runner reads `db/schema.sql` first, then every SQL file in `db/migrations/` in ascending filename/timestamp order. Files with their own `BEGIN;` / `COMMIT;` retain their transaction; all other files are wrapped in a transaction by the runner. The runner does not modify application data outside the SQL statements in the checked-in migrations.
 
-## 2. Migration order
+## 2. Base schema: exactly 14 tables
 
-The order is hardcoded in `scripts/apply-all-migrations.mjs`. The base schema goes first because later files depend on tables it creates. Files in `db/migrations/` then run in ascending timestamp order.
+`db/schema.sql` creates the following 14 base tables:
 
-| Order | File Path | Creates or updates | Internal TX | Idempotent |
-|---:|---|---|---|---|
-| 1 | `db/schema.sql` | Base scanner tables, settings, positions, orders, trades, fills, signals, caches, engine/lease tables, Tradetron event and developer-history tables, indexes, SQL functions, and RLS/permissions. | No | Mostly yes: tables/indexes use `IF NOT EXISTS`, functions use `CREATE OR REPLACE`, and seed rows use conflict-safe inserts. |
-| 2 | `src/ledger/migrations/001_position_ledger.sql` | `position_ledger`, `webhook_events`, `system_meta`, and their indexes. | Yes — preserves its own `BEGIN;` / `COMMIT;` | Yes after the minimal change: table and index creation use `IF NOT EXISTS`; definitions and constraints are unchanged. |
-| 3 | `db/migrations/20261010151000_tradetron_event_processing.sql` | Adds/sets event-processing status fields and an index on `dd_tradetron_events`. | No | Yes for its column/index additions; the status update and default/nullability changes are repeatable. |
-| 4 | `db/migrations/20261011055500_secure_open_positions_summary_view.sql` | Hardens `dd_open_positions_summary` if that view already exists; revokes public/authenticated access. It does not create the view. | No | Yes — guarded by a view-existence check. |
-| 5 | `db/migrations/20261012080000_tradetron_developer_api_sync.sql` | `dd_tradetron_developer_snapshots` and `dd_tradetron_developer_sync_state`, plus RLS and service-role permissions. | No | Yes for table creation and initial state. |
-| 6 | `db/migrations/20261013090000_tradetron_developer_notifications_history.sql` | `dd_tradetron_developer_notifications`, `dd_tradetron_developer_notification_sync_state`, `dd_tradetron_developer_pnl_history`, and indexes; applies RLS and service-role permissions. | No | Yes for table/index creation and initial state. |
-| 7 | `db/migrations/20261016000000_postgrest_schema_refresh.sql` | Grants service-role privileges and refreshes PostgREST schema/config caches. | No | Yes for grants and notifications. |
-| 8 | `db/migrations/20261024100000_delta_testnet_positions.sql` | Creates the private `dd_delta_positions` ledger and indexes/RLS permissions. | Yes | Yes for table/index creation and grants. |
-| 9 | `db/migrations/20261026120000_delta_position_external_close.sql` | Ensures closed-status columns/constraint and index support `CLOSED_EXTERNALLY`. | Yes | Yes through guarded columns/constraint/index recreation. |
-| 10 | `db/migrations/20261029100000_worker_lease_ownership.sql` | Restricts lease acquisition/renewal to the same lease ID and worker ID, or an expired/unowned lease. | No | Yes — uses `CREATE OR REPLACE FUNCTION`. |
-| 11 | `db/migrations/20261029110000_delta_position_close_details.sql` | Adds nullable exit price/fee/currency/reason/order fields and allows unknown realized P&L to remain NULL. | Yes | Yes — guarded columns and nullable alteration. |
-| 12 | `db/migrations/20261029120000_estop_release_challenge.sql` | Adds E-STOP activation timestamp and one-time release-token hash; backfills timestamps for already-active E-STOP without changing its state. | Yes | Yes — uses guarded columns and only fills missing activation timestamps. |
-| 13 | `db/migrations/20261029163000_delta_fill_ledger.sql` | Adds fill IDs, entry order identity, close-source verification and an idempotent fill-sync checkpoint; allows P&L fields to stay NULL when fees or closes are unverified. | Yes | Yes — guarded columns, additive fill metadata and a service-role-only checkpoint table. |
+1. `dd_settings`
+2. `dd_engine_lease`
+3. `dd_positions`
+4. `dd_orders`
+5. `dd_trades`
+6. `dd_fills`
+7. `dd_signals`
+8. `dd_market_cache`
+9. `dd_signal_cache`
+10. `dd_option_cache`
+11. `dd_daily_pnl`
+12. `dd_rotation_ledger`
+13. `dd_counters`
+14. `dd_engine_logs`
 
-### Duplicate-object SQLSTATEs
+Later migrations add execution ledgers, wallet sync state, Options/Paper tables, guarded-auto reservations, indexes, functions and other supporting objects. Therefore the final public table count is expected to be greater than 14; the 14-item list above is specifically the base schema inventory, not the complete post-migration inventory.
 
-The runner treats these four explicitly approved PostgreSQL SQLSTATE codes as “already exists” and continues to the next migration:
+## 3. Complete migration order
 
-| SQLSTATE | PostgreSQL condition |
+The runner applies the base schema followed by all SQL migration files in this exact ascending order:
+
+| Step | Migration |
+|---:|---|
+| 1 | `20261011055500_secure_open_positions_summary_view.sql` |
+| 2 | `20261016000000_postgrest_schema_refresh.sql` |
+| 3 | `20261017043000_api_derived_trade_strategy.sql` |
+| 4 | `20261017090000_dd_orders_failure_diagnostics.sql` |
+| 5 | `20261024100000_delta_testnet_positions.sql` |
+| 6 | `20261026120000_delta_position_external_close.sql` |
+| 7 | `20261029100000_worker_lease_ownership.sql` |
+| 8 | `20261029110000_delta_position_close_details.sql` |
+| 9 | `20261029120000_estop_release_challenge.sql` |
+| 10 | `20261029163000_delta_fill_ledger.sql` |
+| 11 | `20261103000100_add_per_strategy_position_limits.sql` |
+| 12 | `20261105000100_enable_testnet_multi_symbol_grid.sql` |
+| 13 | `20261106000100_exchange_authoritative_pnl_ledger.sql` |
+| 14 | `20261107000100_add_trailing_grid_settings.sql` |
+| 15 | `20261109000100_adaptive_volatility_shadow_and_exit_reason.sql` |
+| 16 | `20261109000200_options_cache_usd_market_data.sql` |
+| 17 | `20261109000300_regime_based_options_strategy.sql` |
+| 18 | `20261110000100_regime_options_iv_and_loss_settings.sql` |
+| 19 | `20261110000200_options_iv_history_and_canonical_pnl.sql` |
+| 20 | `20261110000300_iv_rank_grouping.sql` |
+| 21 | `20261112120000_exit_lifecycle_enrollment_boundary.sql` |
+| 22 | `20261114000100_options_iv_percentile_metrics.sql` |
+| 23 | `20261120000100_engine_log_message_latest_idx.sql` |
+| 24 | `20261121000100_position_fk_indexes.sql` |
+| 25 | `20261121000200_iv_history_observed_at_idx.sql` |
+| 26 | `20261123000100_optimize_options_iv_group_metrics.sql` |
+| 27 | `20261123000200_allow_unknown_options_market_regime.sql` |
+| 28 | `20261124000100_options_paper_trades.sql` |
+| 29 | `20261124000200_options_paper_spread_columns.sql` |
+| 30 | `20261127000100_free_tier_retention_cron.sql` |
+| 31 | `20261128000100_guarded_auto.sql` |
+| 32 | `20261130000000_pbt_strategy_constraint.sql` |
+
+This is 32 migration files plus the base `db/schema.sql` file (33 SQL files applied by the runner). The list must remain synchronized with the actual files in `db/migrations/`.
+
+## 4. Retention and protected financial history
+
+The scheduled retention function has a closed table allowlist:
+
+- `dd_signals`: 14 days.
+- `dd_engine_logs`: 3 days.
+- `dd_option_cache`: 3 days.
+- `dd_iv_history`: deferred; the retention migration does not delete it.
+
+`dd_trades`, `dd_fills` and `dd_delta_positions` are never retention targets. The retention function deletes only the three allowlisted tables above; it does not use caller-provided or dynamically constructed table names. The separate P&L ledger migration may rebuild derived aggregates such as `dd_daily_pnl` and rotation reporting rows, but it does not apply retention to the protected trade, fill or position ledgers.
+
+## 5. Duplicate-object handling
+
+The runner skips only these explicitly allowed PostgreSQL SQLSTATE codes:
+
+| SQLSTATE | Meaning |
 |---|---|
-| `42P07` | `duplicate_table` |
-| `42710` | `duplicate_object` |
-| `42P06` | `duplicate_schema` |
-| `42701` | `duplicate_column` |
+| `42P07` | duplicate_table |
+| `42710` | duplicate_object |
+| `42P06` | duplicate_schema |
+| `42701` | duplicate_column |
 
-The task brief mentions six codes, but explicitly supplies four. Only these four are ignored by the runner; other errors are not silently suppressed.
+A skipped migration is rolled back on its current connection and reported as skipped. All other errors stop the workflow. Do not broaden this allowlist to hide genuine migration failures.
 
-When one of these four codes is caught, that migration's current transaction is rolled back and the migration is reported as skipped. All other errors fail the workflow so the actual problem is visible.
+## 6. Verify the result
 
-## 3. Run via GitHub Actions
-
-1. Open the repository on GitHub and select **Actions**.
-2. Choose **Apply migrations**.
-3. Click **Run workflow**.
-4. In the confirmation input, type exactly `APPLY`.
-5. Click **Run workflow** to start the job.
-
-The workflow runs on Node.js 22, has a 10-minute timeout, and can only be started manually. It checks the confirmation input and checks that the `DATABASE_URL` secret is present before running the migration script. Neither check prints the secret value.
-
-The migration progress and public-table inventory appear in the workflow log and in the **Summary** for that run.
-
-## 4. Verify the tables
-
-After the migration loop finishes, the script runs this query and prints the ordered table/view names and count:
+After the migration loop, the runner reloads the PostgREST schema cache and prints the public table inventory. The query is:
 
 ```sql
 SELECT table_name
@@ -70,30 +109,12 @@ WHERE table_schema = 'public'
 ORDER BY table_name;
 ```
 
-At minimum, the expected names include:
+The script also checks the 14 base tables listed in section 2. Supporting tables introduced by migrations are expected in addition to those 14.
 
-- Core tables: `dd_settings`, `dd_signals`, `dd_positions`, `dd_orders`, `dd_trades`, `dd_fills`, `dd_signal_cache`, `dd_market_cache`, `dd_option_cache`, `dd_engine_logs`, `dd_engine_lease`, and `dd_tradetron_events`.
-- Position-ledger tables: `position_ledger`, `webhook_events`, and `system_meta`.
-- Tradetron Developer API tables: `dd_tradetron_developer_snapshots`, `dd_tradetron_developer_sync_state`, `dd_tradetron_developer_notifications`, `dd_tradetron_developer_notification_sync_state`, and `dd_tradetron_developer_pnl_history`.
+## 7. Troubleshooting
 
-If any expected name is missing, the script prints a warning but exits successfully after an otherwise successful migration run. Review the list against the tables in Supabase before relying on a missing table. The secure-view migration only changes `dd_open_positions_summary` when it already exists.
-
-## 5. Troubleshooting
-
-### A migration reports “Skipped (already exists)”
-
-This means PostgreSQL returned one of the four SQLSTATEs listed above. The runner rolls back that migration's current transaction, logs the skip, and continues. Check the final table inventory if the migration was expected to introduce important schema objects.
-
-### The workflow fails partway through
-
-A genuine error is reported with a sanitized message and the workflow stops. Files without their own transaction are wrapped in a transaction; the position-ledger file manages its own transaction. A failing transaction is rolled back, and later migrations are not attempted.
-
-Fix the underlying database/schema issue, then re-run **Apply migrations** with confirmation `APPLY`. The files are designed to be re-runnable: previously applied tables, columns, indexes, and seed rows are guarded where appropriate. If the same genuine error remains, inspect the failing migration and workflow log before retrying again.
-
-### The database secret is missing or authentication fails
-
-Confirm that the repository secret is named exactly `DATABASE_URL` and points to the intended Supabase project's PostgreSQL connection. Update the secret in GitHub Settings; do not paste its value into an issue, workflow input, source file, or log.
-
-### Expected tables are missing
-
-Review the ordered table list in the workflow summary and confirm that all six files are present in the repository. A non-fatal missing-table warning does not prove that every application feature is ready; resolve any missing table that the running application requires before relying on it.
+- **Missing `DATABASE_URL`:** add/update the GitHub Actions repository secret. Never include its value in logs or workflow inputs.
+- **Authentication/connection failure:** confirm the secret points to the intended Supabase project's PostgreSQL endpoint and that GitHub Actions can reach it.
+- **Migration SQLSTATE other than the four duplicate-object codes:** inspect the failed migration and sanitized workflow error. Correct the cause before rerunning.
+- **Expected table warning:** compare the final inventory with the 14 base tables and the migration that should create each supporting table. A successful workflow does not make an application feature safe if a required object is missing.
+- **Retention:** inspect the scheduled `dealdost-free-tier-retention` job and its function definition. Do not manually add `dd_trades`, `dd_fills`, `dd_delta_positions` or `dd_iv_history` to the retention allowlist.
