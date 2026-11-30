@@ -48,19 +48,25 @@ const ALREADY_EXISTS_CODES = new Set(['42P07', '42710', '42P06', '42701']);
 
 const EXPECTED_TABLES = [
   'dd_settings',
-  'dd_engine_lease',
+  'dd_signals',
   'dd_positions',
   'dd_orders',
+  'dd_delta_positions',
   'dd_trades',
   'dd_fills',
-  'dd_signals',
-  'dd_market_cache',
+  'dd_delta_fill_sync_state',
+  'dd_wallet_transactions',
+  'dd_wallet_transaction_sync_state',
   'dd_signal_cache',
+  'dd_market_cache',
   'dd_option_cache',
-  'dd_daily_pnl',
-  'dd_rotation_ledger',
-  'dd_counters',
-  'dd_engine_logs'
+  'dd_option_positions',
+  'dd_paper_trades',
+  'dd_engine_logs',
+  'dd_engine_lease',
+  'system_meta',
+  'dd_shadow_signals',
+  'dd_guarded_auto_reservations'
 ];
 
 function sanitizeError(error) {
