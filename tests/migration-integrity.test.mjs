@@ -41,7 +41,7 @@ test('retention cron has a closed allowlist and never targets financial ledgers 
 
 test('P&L migration deletes only derived reporting rows, never protected trade/fill/position ledgers', () => {
   const migration = read('../db/migrations/20261106000100_exchange_authoritative_pnl_ledger.sql');
-  const deleteTargets = [...migration.matchAll(/DELETE\\s+FROM\\s+([a-zA-Z0-9_.]+)/gi)]
+  const deleteTargets = [...migration.matchAll(/DELETE\s+FROM\s+([a-zA-Z0-9_.]+)/gi)]
     .map(match => match[1].toLowerCase());
   assert.deepEqual(deleteTargets, [
     'public.dd_rotation_ledger', 'public.dd_rotation_ledger',
