@@ -15,7 +15,7 @@ test('Strategy Defaults documents the implemented Momentum RSI gate',()=>{
 });
 
 test('Strategy Defaults accurately describes Sniper Scalping',()=>{
-  assert.ok(settings.includes('Scalping: 1m liquidity sweep + reclaim + 5m EMA9/21 trend + >2.5x volume + sweep-wick SL (0.1% buffer) + fixed 3R TP (no trailing)'));
+  assert.ok(settings.includes('Scalping: 1m liquidity sweep + reclaim + 5m EMA9/21 trend + &gt;2.5x volume + sweep-wick SL (0.1% buffer) + fixed 3R TP (no trailing)'));
   assert.doesNotMatch(settings,/Scalping: 1m EMA entry.*VWAP/);
 });
 test('Strategy Defaults is Delta Testnet-focused and discloses exit-safety limitations',()=>{
