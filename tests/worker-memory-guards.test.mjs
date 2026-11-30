@@ -18,7 +18,7 @@ test('engine bounds candle cache, diagnostics, and analysis universe to turnover
 test('public WebSocket subscribes to selected candle symbols, not all-market candle feeds', async () => {
   const engine = await read('../worker/engine.mjs');
   const connectStart = engine.indexOf('  connectWs() {');
-  const connectEnd = engine.indexOf('  getTradetronBridgeForSymbol(', connectStart);
+  const connectEnd = engine.indexOf('  async scanOnce()', connectStart);
   assert.ok(connectStart >= 0 && connectEnd > connectStart);
   const connect = engine.slice(connectStart, connectEnd);
   assert.match(connect, /this\.syncCandleWebSocketSubscription\(ws\)/);

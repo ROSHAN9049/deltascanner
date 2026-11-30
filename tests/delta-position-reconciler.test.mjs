@@ -462,7 +462,7 @@ test('executor preserves mark_price separately and uses it ahead of last-traded 
   assert.equal(positions[0].current_price, 733.92392501);
 });
 
-test('engine position management reads canonical Delta bracket projection before using legacy dd_positions prices', async () => {
+test('engine position management projects canonical Delta brackets then delegates to fail-closed executor', async () => {
   const engine = await readFile(new URL('../worker/engine.mjs', import.meta.url), 'utf8');
   const methodStart = engine.indexOf('async managePositionRow(');
   const methodEnd = engine.indexOf('\n  async reconcile()', methodStart);
@@ -470,8 +470,9 @@ test('engine position management reads canonical Delta bracket projection before
   const method = engine.slice(methodStart, methodEnd);
   assert.match(method, /dd_delta_positions/);
   assert.match(method, /projectCanonicalDeltaBrackets\(row, canonicalRows\)/);
-  assert.ok(method.indexOf('projectCanonicalDeltaBrackets') < method.indexOf('const originalRisk'));
-  assert.match(method, /stale engine position levels were not used/);
+  assert.ok(method.indexOf('projectCanonicalDeltaBrackets') < method.indexOf('deltaExecutor.ensureExistingPositionProtection'));
+  assert.match(method, /Canonical Delta SL\/TP levels unavailable/);
+  assert.doesNotMatch(method, /this\.adapter\.(placeOrder|placeBracket|editBracket|cancelOrder)\s*\(/);
 });
 
 

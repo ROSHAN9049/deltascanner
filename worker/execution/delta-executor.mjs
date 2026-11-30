@@ -123,7 +123,7 @@ function terminalState(state) {
 
 function strategyValue(value) {
   const strategy = stringOrEmpty(value).toUpperCase();
-  return ['MOMENTUM', 'SCALPING', 'GRID'].includes(strategy) ? strategy : 'MOMENTUM';
+  return ['MOMENTUM', 'SCALPING', 'GRID', 'PBT'].includes(strategy) ? strategy : 'MOMENTUM';
 }
 
 export function createDeltaExecutor({
@@ -2018,6 +2018,182 @@ export function createDeltaExecutor({
     });
   }
 
+
+  async function ensureExistingPositionProtection(position = {}) {
+    const symbol = stringOrEmpty(position?.symbol || position?.product_symbol).toUpperCase();
+    if (!/^[A-Z0-9]+USD$/.test(symbol)) {
+      throw new Error('Recovered position protection requires a valid Delta perpetual symbol');
+    }
+
+    return withSymbolLock(symbol, async () => {
+      await assertSafety(symbol, 'EXIT');
+      // The authenticated position snapshot, not the local ledger, determines
+      // whether exposure exists and its actual filled contract quantity.
+      const exchangePositions = await getOpenPositions();
+      const exchangePosition = exchangePositions.find(row => row.symbol === symbol && row.qty > 0);
+      if (!exchangePosition) {
+        return { state: 'ALREADY_FLAT', symbol, protection_verified: false, exchange_position_flat: true };
+      }
+
+      const side = exchangePosition.side;
+      const qty = exchangePosition.qty;
+      const product = await resolveProduct(symbol, { entryOnly: false });
+      if (!Number.isSafeInteger(qty) || qty <= 0 ||
+          !['BUY', 'SELL'].includes(side) ||
+          (exchangePosition.product_id !== null && exchangePosition.product_id !== product.id) ||
+          (numberOrNull(position.product_id) !== null && numberOrNull(position.product_id) !== product.id)) {
+        throw new Error('Recovered position exchange fill/product identity is inconsistent; protection cannot be attached safely');
+      }
+
+      const tick = numberOrNull(product.tick_size) || 0;
+      const stop = numberOrNull(position.sl_price ?? position.stop_price ?? exchangePosition.sl_price);
+      const target = numberOrNull(position.tp_price ?? position.take_profit_price ?? exchangePosition.tp_price);
+      const entryPrice = numberOrNull(exchangePosition.entry_price);
+      const validLevels = entryPrice > 0 && stop > 0 && target > 0 &&
+        (side === 'BUY' ? stop < entryPrice && target > entryPrice
+          : target < entryPrice && stop > entryPrice);
+      const identity = stringOrEmpty(position.client_order_id || position.entry_order_id ||
+        position.execution_id || exchangePosition.client_order_id || exchangePosition.order_id ||
+        (symbol + '-' + String(exchangePosition.opened_at || 'recovered')));
+      const entryClientOrderId = buildClientOrderId(identity, 'DPR', symbol);
+      const strategy = strategyValue(position.strategy);
+
+      const emergencyClose = async reason => {
+        await logExecutor('ERROR', '[Executor] Recovered position protection failed; attempting verified reduce-only emergency close', {
+          environment: 'testnet', symbol, side, qty, reason: String(reason?.message || reason).slice(0, 220),
+          executionBlocked: true
+        });
+        const result = await emergencyCloseFilledEntry(
+          product, symbol, side, qty, entryClientOrderId, strategy
+        );
+        if (!['CLOSED', 'ALREADY_FLAT'].includes(String(result?.state || '').toUpperCase())) {
+          throw new Error('CRITICAL: recovered position protection failed and emergency close did not confirm flat');
+        }
+        return {
+          state: result.state,
+          symbol,
+          protection_verified: false,
+          exchange_position_flat: true,
+          emergency_close_order_id: result.client_order_id || null
+        };
+      };
+
+      if (!validLevels) {
+        return emergencyClose(new Error('Recovered position has missing or invalid exchange SL/TP levels'));
+      }
+
+      const near = (actual, expected) => {
+        const a = numberOrNull(actual);
+        const b = numberOrNull(expected);
+        if (!(a > 0 && b > 0)) return false;
+        return Math.abs(a - b) <= Math.max(Math.abs(b) * 0.0005, tick > 0 ? tick * 2 : 1e-9);
+      };
+      const exitSide = side === 'BUY' ? 'SELL' : 'BUY';
+      let matchingOrders = [];
+
+      async function readVerifiedChild(stopType, expectedPrice) {
+        const candidates = matchingOrders.filter(order =>
+          stringOrEmpty(order.stop_order_type).toLowerCase() === stopType &&
+          order.reduce_only === true &&
+          numberOrNull(order.size) >= qty &&
+          near(order.stop_price, expectedPrice) &&
+          numberOrNull(order.id) > 0
+        );
+        for (const candidate of candidates) {
+          const verified = await getOrderById(candidate.id);
+          const state = stringOrEmpty(verified.state).toUpperCase();
+          if (stringOrEmpty(verified.stop_order_type).toLowerCase() === stopType &&
+              verified.reduce_only === true &&
+              numberOrNull(verified.size) >= qty &&
+              near(verified.stop_price, expectedPrice) &&
+              ['OPEN', 'PENDING'].includes(state)) {
+            return verified;
+          }
+        }
+        return null;
+      }
+
+      try {
+        const openOrders = await getOpenOrders();
+        matchingOrders = openOrders.filter(order =>
+          (numberOrNull(order.product_id) === product.id ||
+            stringOrEmpty(order.product_symbol || order.symbol).toUpperCase() === symbol) &&
+          stringOrEmpty(order.side).toUpperCase() === exitSide
+        );
+        let stopOrder = await readVerifiedChild('stop_loss_order', stop);
+        let takeProfitOrder = await readVerifiedChild('take_profit_order', target);
+        const suffix = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 12).toUpperCase();
+        if (!stopOrder) {
+          stopOrder = await placeProtectionOrder(
+            product, symbol, exitSide, qty, stop, 'stop_loss_order',
+            ('DPR-SL-' + suffix).slice(0, 32), strategy
+          );
+        }
+        if (!takeProfitOrder) {
+          takeProfitOrder = await placeProtectionOrder(
+            product, symbol, exitSide, qty, target, 'take_profit_order',
+            ('DPR-TP-' + suffix).slice(0, 32), strategy
+          );
+        }
+
+        // Re-read both exchange child orders after placement; never trust POST
+        // acknowledgements or local order rows as proof of active protection.
+        stopOrder = await getOrderById(stopOrder.id);
+        takeProfitOrder = await getOrderById(takeProfitOrder.id);
+        const active = order => ['OPEN', 'PENDING'].includes(stringOrEmpty(order?.state).toUpperCase());
+        const stopVerified = stringOrEmpty(stopOrder?.stop_order_type).toLowerCase() === 'stop_loss_order' &&
+          stopOrder?.reduce_only === true && numberOrNull(stopOrder?.size) >= qty &&
+          near(stopOrder?.stop_price, stop) && active(stopOrder);
+        const takeProfitVerified = stringOrEmpty(takeProfitOrder?.stop_order_type).toLowerCase() === 'take_profit_order' &&
+          takeProfitOrder?.reduce_only === true && numberOrNull(takeProfitOrder?.size) >= qty &&
+          near(takeProfitOrder?.stop_price, target) && active(takeProfitOrder);
+        if (!stopVerified || !takeProfitVerified) {
+          throw new Error('Exchange read-back did not confirm active reduce-only SL and TP children');
+        }
+
+        if (stringOrEmpty(position.execution_id)) {
+          await database.update(
+            'dd_positions',
+            'execution_id=eq.' + encodeURIComponent(String(position.execution_id)),
+            {
+              protection_verified: true,
+              protection_order_id: String(stopOrder.id),
+              tp_order_id: String(takeProfitOrder.id),
+              qty,
+              updated_at: new Date(now()).toISOString()
+            }
+          );
+          const persisted = await database.select(
+            'dd_positions',
+            'execution_id=eq.' + encodeURIComponent(String(position.execution_id)) +
+              '&select=protection_verified,protection_order_id,tp_order_id&limit=1'
+          );
+          if (!Array.isArray(persisted) || persisted.length !== 1 ||
+              persisted[0].protection_verified !== true ||
+              String(persisted[0].protection_order_id) !== String(stopOrder.id) ||
+              String(persisted[0].tp_order_id) !== String(takeProfitOrder.id)) {
+            throw new Error('Verified protection could not be persisted and read back from the position ledger');
+          }
+        }
+
+        await logExecutor('INFO', '[Executor] Recovered position has exchange-read-back SL/TP protection', {
+          environment: 'testnet', symbol, side, qty,
+          stopLossOrderId: stopOrder.id, takeProfitOrderId: takeProfitOrder.id,
+          stopLossPrice: stop, takeProfitPrice: target,
+          protectionVerified: true
+        });
+        return {
+          state: 'PROTECTED', symbol, side, qty,
+          protection_verified: true,
+          stop_loss_order_id: String(stopOrder.id),
+          take_profit_order_id: String(takeProfitOrder.id)
+        };
+      } catch (protectionError) {
+        return emergencyClose(protectionError);
+      }
+    });
+  }
+
   const optionsExecution = createDeltaOptionsExecution({
     env,
     // Keep Futures request()/getAccountSnapshot() on their existing route.
@@ -2052,6 +2228,7 @@ export function createDeltaExecutor({
     placeOptionsOrder,
     monitorOptionsExits,
     closePosition,
+    ensureExistingPositionProtection,
     getOpenPositions,
     getOpenOrders,
     getOrderById,

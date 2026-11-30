@@ -27,17 +27,6 @@ test('database Options execution flag is a strict default-off gate', () => {
 
 test('actual engine refuses BUY and SELL Options through the only supported entry method', async () => {
   const engine = new DeltaEngine();
-  let buyCalls = 0;
-  let spreadCalls = 0;
-
-  engine.tradetronOptions.emitOptionEntry = async () => {
-    buyCalls += 1;
-    return { ok: true };
-  };
-  engine.tradetronOptions.emitOptionSpread = async () => {
-    spreadCalls += 1;
-    return { ok: true };
-  };
 
   const common = {
     stage: 'CONFIRMED',
@@ -61,8 +50,7 @@ test('actual engine refuses BUY and SELL Options through the only supported entr
 
   assert.equal(buyResult, false);
   assert.equal(sellResult, false);
-  assert.equal(buyCalls, 0);
-  assert.equal(spreadCalls, 0);
+  assert.equal(Object.hasOwn(engine, 'tradetronOptions'), false);
 });
 
 const demoEnv = {
