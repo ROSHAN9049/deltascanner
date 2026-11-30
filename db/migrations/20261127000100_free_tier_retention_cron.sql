@@ -18,6 +18,7 @@ AS $allowlist$
   SELECT p_table IN ('dd_signals', 'dd_engine_logs', 'dd_option_cache')
 $allowlist$;
 REVOKE ALL ON FUNCTION private.retention_target_allowed(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION private.retention_target_allowed(text) TO service_role;
 
 
 CREATE OR REPLACE FUNCTION private.cleanup_free_tier_history()
@@ -32,6 +33,15 @@ DECLARE
   signals_deleted bigint := 0;
   option_cache_deleted bigint := 0;
 BEGIN
+  -- Defense-in-depth assertion: the financial position/trade ledgers must
+  -- never become retention targets, even if this allowlist is edited later.
+  IF private.retention_target_allowed('dd_trades') OR
+     private.retention_target_allowed('dd_fills') OR
+     private.retention_target_allowed('dd_delta_positions') OR
+     private.retention_target_allowed('dd_iv_history') THEN
+    RAISE EXCEPTION 'Protected financial/IV history table entered retention allowlist';
+  END IF;
+
   LOOP
     DELETE FROM public.dd_engine_logs
     WHERE ctid IN (
