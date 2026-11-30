@@ -81,6 +81,13 @@ export function analyseSniperScalping({
       : 0;
   const sl = side ? roundStopLossAwayFromEntry(rawStop, product.tick_size, side) : 0;
   const risk = side ? Math.abs(entry - sl) : 0;
+  const bid = n(ticker.quotes?.best_bid), ask = n(ticker.quotes?.best_ask);
+  const spreadPct = bid > 0 && ask > 0 ? (ask - bid) / ((ask + bid) / 2) * 100 : 99;
+  const takerFee = n(product.taker_commission_rate);
+  const feeRiskRatio = risk > 0
+    ? (2 * takerFee + spreadPct / 100) * entry / risk
+    : 99;
+  const costGateRatio = 0.25;
   const rawTarget = side === 'BUY'
     ? entry + REWARD_RISK * risk
     : side === 'SELL'
@@ -89,7 +96,7 @@ export function analyseSniperScalping({
   const tp = side ? roundToTick(rawTarget, product.tick_size) : 0;
   const normalizedScore = Number(cfg.normalizedScore);
   const normalizedScorePass = Number.isFinite(normalizedScore) && normalizedScore >= 80;
-  const ready = !!side && normalizedScorePass && entry > 0 && sl > 0 && tp > 0 && risk > 0;
+  const ready = !!side && normalizedScorePass && entry > 0 && sl > 0 && tp > 0 && risk > 0 && feeRiskRatio <= costGateRatio;
   const blocked = [];
   if (oneMinute.length < LOOKBACK + 1) blocked.push('INSUFFICIENT_DATA: need 20 previous and 1 current closed 1m candles');
   if (!trendReady) blocked.push('INSUFFICIENT_DATA: need at least 21 closed 5m candles for EMA9/EMA21 context');
@@ -102,6 +109,7 @@ export function analyseSniperScalping({
     if (bearishTrend && !shortSweep) blocked.push('SELL reclaim candle wick/close-location conditions failed');
   }
   if (side && !normalizedScorePass) blocked.push('Normalized score below 80 or unavailable');
+  if (side && feeRiskRatio > costGateRatio) blocked.push('Fee + spread exceeds 25% of 1R');
   if (side && !(entry > 0 && sl > 0 && tp > 0 && risk > 0)) blocked.push('Invalid sniper entry/stop/target');
 
   const rawTs = Number(current?.time ?? current?.timestamp ?? current?.t ?? 0);
@@ -125,10 +133,7 @@ export function analyseSniperScalping({
     executionProductAvailable: product.executionProductAvailable !== false,
     turnover: n(ticker.turnover_usd || ticker.turnover),
     signalCandleTs,
-    spreadPct: (() => {
-      const bid = n(ticker.quotes?.best_bid), ask = n(ticker.quotes?.best_ask);
-      return bid > 0 && ask > 0 ? (ask - bid) / ((ask + bid) / 2) * 100 : 99;
-    })(),
+    spreadPct,
     side,
     stage: ready ? 'CONFIRMED' : (blocked.length ? 'WATCH' : 'SETUP'),
     score,
@@ -154,10 +159,10 @@ export function analyseSniperScalping({
     tp,
     support: previousLow,
     resistance: previousHigh,
-    takerFee: n(product.taker_commission_rate),
+    takerFee,
     makerFee: n(product.maker_commission_rate),
-    feeRiskRatio: 0,
-    costGateRatio: 0,
+    feeRiskRatio,
+    costGateRatio,
     localScore: score,
     btcRegimeOverride: false,
     btcStronglyOpposed: false,
