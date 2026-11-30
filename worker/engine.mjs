@@ -4890,18 +4890,18 @@ export class DeltaEngine {
     ]);
     const exchangePositions = Array.isArray(positions) ? positions.filter(p => Math.abs(n(p.size)) > 0) : [];
     const local = await db.select('dd_positions', 'qty=gt.0&order=updated_at.desc');
+    // The Options executor owns its complete exit/protection lifecycle. Run it
+    // once per reconciliation cycle; never route Options rows through Futures.
+    await deltaExecutor.monitorOptionsExits();
     for (const row of local || []) {
-      const ep = exchangePositions.find(p => String(p.product_symbol) === String(row.symbol));
+      if (String(row.strategy || '').toUpperCase() === 'OPTIONS_BUY') continue;
+      const ep = exchangePositions.find(p => String(p.product_symbol || p.symbol) === String(row.symbol));
       if (row.origin !== 'ENGINE') {
         if (!ep) await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), { qty: 0, updated_at: iso() });
         continue;
       }
       if (ep) {
-        if (row.strategy === 'OPTIONS_BUY') {
-          await this.manageOptionPositionRow(row, ep, this.currentSettings || {}, Array.isArray(orders) ? orders : []);
-        } else {
-          await this.managePositionRow(row, ep, this.currentSettings || {}, Array.isArray(orders) ? orders : []);
-        }
+        await this.managePositionRow(row, ep, this.currentSettings || {});
       } else {
         await this.finalizeClosedTrade(row, Array.isArray(fills) ? fills : [], Array.isArray(orders) ? orders : []);
       }
