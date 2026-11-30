@@ -48,7 +48,7 @@ test('P&L migration deletes only derived reporting rows, never protected trade/f
     'public.dd_daily_pnl', 'public.dd_daily_pnl'
   ]);
   for (const protectedTable of ['dd_trades', 'dd_fills', 'dd_delta_positions']) {
-    assert.doesNotMatch(migration, new RegExp('DELETE\\\\s+FROM\\\\s+public\\\\.' + protectedTable, 'i'));
+    assert.doesNotMatch(migration, new RegExp('DELETE\\s+FROM\\s+public\\.' + protectedTable, 'i'));
   }
 });
 
