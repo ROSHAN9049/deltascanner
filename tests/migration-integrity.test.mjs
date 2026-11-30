@@ -39,6 +39,19 @@ test('retention cron has a closed allowlist and never targets financial ledgers 
   assert.ok(retention.includes("interval '3 days'"));
 });
 
+test('P&L migration deletes only derived reporting rows, never protected trade/fill/position ledgers', () => {
+  const migration = read('../db/migrations/20261106000100_exchange_authoritative_pnl_ledger.sql');
+  const deleteTargets = [...migration.matchAll(/DELETE\\s+FROM\\s+([a-zA-Z0-9_.]+)/gi)]
+    .map(match => match[1].toLowerCase());
+  assert.deepEqual(deleteTargets, [
+    'public.dd_rotation_ledger', 'public.dd_rotation_ledger',
+    'public.dd_daily_pnl', 'public.dd_daily_pnl'
+  ]);
+  for (const protectedTable of ['dd_trades', 'dd_fills', 'dd_delta_positions']) {
+    assert.doesNotMatch(migration, new RegExp('DELETE\\\\s+FROM\\\\s+public\\\\.' + protectedTable, 'i'));
+  }
+});
+
 test('PBT constraint migration only extends the Delta position strategy check', () => {
   const migration = read('../db/migrations/20261130000000_pbt_strategy_constraint.sql');
   assert.match(migration, /DROP CONSTRAINT IF EXISTS dd_delta_positions_strategy_check/i);
