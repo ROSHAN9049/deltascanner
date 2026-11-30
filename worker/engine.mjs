@@ -4717,81 +4717,10 @@ export class DeltaEngine {
     return false;
   }
 
-  async manageOptionPositionRow(row, exchangePosition, setting, openOrders = []) {
-    const qty = Math.abs(n(exchangePosition?.size));
-    const mark = n(exchangePosition?.mark_price || row.current_price);
-    if (qty <= 0) return;
-
-    const product = this.optionTickerMap.get(row.symbol) || {};
-    const tick = n(product.tick_size);
-    const roundOption = v => tick > 0 ? roundTick(v, tick) : v;
-    const entry = n(row.entry_price);
-    const fee = n(product.taker_commission_rate);
-    const stop = n(row.stop_price);
-    const tp1 = n(row.tp1_price);
-    const tp = n(row.tp_price);
-    const base = Array.isArray(openOrders) ? openOrders.filter(o => n(o.product_id) === n(row.product_id)) : [];
-
-    const stopCid = clientId('OSL', row.symbol);
-    const tp1Cid = String('OTP1-' + String(row.execution_id).replace(/[^a-zA-Z0-9]/g, '')).slice(0, 32);
-    const tpCid = clientId('OTP', row.symbol);
-
-    const hasStop = base.some(o => String(o.client_order_id || '') === stopCid || (o.stop_order_type === 'stop_loss_order' && n(o.size) >= qty));
-    if (!hasStop && stop > 0) {
-      await this.adapter.placeOrder({
-        product_id: row.product_id, size: qty, side: 'sell', order_type: 'market_order',
-        stop_order_type: 'stop_loss_order', stop_price: cleanPrice(roundOption(stop)),
-        stop_trigger_method: 'mark_price', reduce_only: true, client_order_id: stopCid
-      });
-    }
-
-    const tp1Exists = base.some(o => String(o.client_order_id || '') === tp1Cid || (o.stop_order_type === 'take_profit_order' && n(o.size) > 0 && n(o.size) < qty));
-    if (!tp1Exists && tp1 > 0) {
-      const tp1Qty = Math.max(1, Math.min(qty, roundDown(qty * n(setting.options_buy_tp1_pct || 30) / 100, 1)));
-      await this.adapter.placeOrder({
-        product_id: row.product_id, size: tp1Qty, side: 'sell', order_type: 'market_order',
-        stop_order_type: 'take_profit_order', stop_price: cleanPrice(roundOption(tp1)),
-        stop_trigger_method: 'mark_price', reduce_only: true, client_order_id: tp1Cid
-      });
-    }
-
-    const tpExists = base.some(o => String(o.client_order_id || '') === tpCid || (o.stop_order_type === 'take_profit_order' && n(o.size) >= qty));
-    if (!tpExists && tp > 0) {
-      await this.adapter.placeOrder({
-        product_id: row.product_id, size: qty, side: 'sell', order_type: 'market_order',
-        stop_order_type: 'take_profit_order', stop_price: cleanPrice(roundOption(tp)),
-        stop_trigger_method: 'mark_price', reduce_only: true, client_order_id: tpCid
-      });
-    }
-
-    const tp1Done = qty < n(row.initial_qty) && !row.tp1_done;
-    if (tp1Done) {
-      const be = roundOption(fee > 0 ? entry * (1 + 2 * fee) : entry);
-      const fresh = await this.adapter.openOrders();
-      const stopOrder = (Array.isArray(fresh) ? fresh : []).find(o => String(o.client_order_id || '') === stopCid);
-      if (stopOrder) {
-        await this.adapter.cancelOrder({ id: Number(stopOrder.id), product_id: row.product_id }).catch(() => {});
-      }
-      const beCid = String('OSLBE-' + String(row.execution_id).replace(/[^a-zA-Z0-9]/g, '')).slice(0, 32);
-      await this.adapter.placeOrder({
-        product_id: row.product_id, size: qty, side: 'sell', order_type: 'market_order',
-        stop_order_type: 'stop_loss_order', stop_price: String(be),
-        stop_trigger_method: 'mark_price', reduce_only: true, client_order_id: beCid
-      });
-      await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
-        qty, tp1_done: true, stop_price: be, current_price: mark, updated_at: iso()
-      });
-      await this.log('INFO', 'Options TP1 detected; stop moved to break-even', { symbol: row.symbol, qty, stop: be });
-      return;
-    }
-
-    if (Date.now() - new Date(row.opened_at).getTime() > n(setting.max_hold_minutes || 240) * 60000) {
-      await this.closePosition(row.symbol, row.product_id, qty, 'BUY', 'TIMEOUT');
-    }
-
-    await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
-      qty, current_price: mark, updated_at: iso()
-    });
+  async manageOptionPositionRow() {
+    // Options exits have their own executor, order model and exchange contract
+    // semantics. Never route an Options contract through Futures protection.
+    return deltaExecutor.monitorOptionsExits();
   }
 
   async closePosition(symbol, productId, qty, side, reason, position = null) {
@@ -4825,16 +4754,7 @@ export class DeltaEngine {
           'execution_id=eq.' + encodeURIComponent(trackedPosition.execution_id),
           { requested_exit_reason: requestedReason || reason, updated_at: iso() });
       }
-      const cid = clientId('CLS', symbol);
-      if (await this.findExistingClient(cid)) return true;
-      await this.adapter.placeOrder({
-        product_id: productId,
-        size: Math.max(1, Math.floor(qty)),
-        side: sideExit(side),
-        order_type: 'market_order',
-        reduce_only: true,
-        client_order_id: cid
-      });
+      await deltaExecutor.monitorOptionsExits();
       return true;
     }
 
@@ -4878,216 +4798,10 @@ export class DeltaEngine {
     }
   }
 
-  async ensurePositionProtection(row, exchangePosition, openOrders = []) {
-    const qty = Math.abs(n(exchangePosition?.size));
-    const productId = n(row.product_id || exchangePosition?.product_id);
-    if (qty <= 0 || !productId) return false;
-
-    const tick = n(this.productMap.get(row.symbol)?.tick_size) || n(row.tick_size) || 0;
-    const stop = roundTick(n(row.stop_price), tick);
-    const tp1 = roundTick(n(row.tp1_price), tick);
-    const tp = roundTick(n(row.tp_price), tick);
-    if (!(stop > 0 && tp1 > 0 && tp > 0)) {
-      await this.log('ERROR', 'Recovered position has incomplete protection prices', {
-        symbol: row.symbol, executionId: row.execution_id, stop, tp1, tp
-      });
-      return false;
-    }
-
-    const sameProduct = (Array.isArray(openOrders) ? openOrders : []).filter(o => n(o.product_id) === productId);
-    let protectedOrders = sameProduct.filter(o =>
-      o.stop_order_type ||
-      o.bracket_order ||
-      n(o.bracket_stop_loss_price) ||
-      n(o.bracket_take_profit_price)
-    );
-
-    const hasBracket = protectedOrders.some(o =>
-      n(o.bracket_stop_loss_price) > 0 && n(o.bracket_take_profit_price) > 0
-    );
-
-    let bracketExistsByApi = false;
-    if (!hasBracket) {
-      try {
-        await this.adapter.placeBracket({
-          product_id: productId,
-          stop_loss_order: { order_type: 'market_order', stop_price: cleanPrice(stop) },
-          take_profit_order: { order_type: 'market_order', stop_price: cleanPrice(tp) },
-          bracket_stop_trigger_method: 'mark_price'
-        });
-      } catch (e) {
-        const details = e?.details || null;
-        if (e?.code === 'bracket_order_exists') {
-          bracketExistsByApi = true;
-          const freshOrders = await this.adapter.openOrders().catch(() => []);
-          protectedOrders = (Array.isArray(freshOrders) ? freshOrders : []).filter(o =>
-            n(o.product_id) === productId &&
-            (o.stop_order_type || o.bracket_order || n(o.bracket_stop_loss_price) || n(o.bracket_take_profit_price))
-          );
-        } else {
-          // Some Delta products can reject a bracket payload even though
-          // equivalent standalone reduce-only stop/TP orders are valid.
-          // Fall back to exchange-side standalone protection rather than
-          // leaving an already-open ENGINE position unprotected.
-          await this.log('WARN', 'Bracket rejected; attempting standalone reduce-only protection', {
-            symbol: row.symbol, executionId: row.execution_id, error: e.message,
-            code: e.code || null, status: e.status || null, details
-          });
-          try {
-            const suffix = String(row.execution_id).replace(/[^a-zA-Z0-9]/g, '').slice(-20);
-            const stopCid = ('RSL-' + suffix).slice(0, 32);
-            const tpCid = ('RTP-' + suffix).slice(0, 32);
-            const freshOrders = await this.adapter.openOrders().catch(() => []);
-            const same = (Array.isArray(freshOrders) ? freshOrders : []).filter(o => n(o.product_id) === productId);
-            const nearPrice = (a, b) => {
-              const x = n(a), y = n(b);
-              return x > 0 && y > 0 && Math.abs(x - y) <= Math.max(Math.abs(y) * 0.0005, tick > 0 ? tick * 2 : 1e-9);
-            };
-            const stopExisting = same.find(o =>
-              String(o.client_order_id || '') === stopCid ||
-              (o.stop_order_type === 'stop_loss_order' && n(o.size) >= qty && nearPrice(o.stop_price, stop))
-            );
-            const tpExisting = same.find(o =>
-              String(o.client_order_id || '') === tpCid ||
-              (o.stop_order_type === 'take_profit_order' && n(o.size) >= qty && nearPrice(o.stop_price, tp))
-            );
-            if (!stopExisting) {
-              await this.adapter.placeOrder({
-                product_id: productId, size: qty, side: sideExit(row.side),
-                order_type: 'market_order', stop_order_type: 'stop_loss_order',
-                stop_price: cleanPrice(stop), stop_trigger_method: 'mark_price',
-                reduce_only: true, client_order_id: stopCid
-              });
-            }
-            if (!tpExisting) {
-              await this.adapter.placeOrder({
-                product_id: productId, size: qty, side: sideExit(row.side),
-                order_type: 'market_order', stop_order_type: 'take_profit_order',
-                stop_price: cleanPrice(tp), stop_trigger_method: 'mark_price',
-                reduce_only: true, client_order_id: tpCid
-              });
-            }
-            const verifiedOrders = await this.adapter.openOrders();
-            protectedOrders = (Array.isArray(verifiedOrders) ? verifiedOrders : []).filter(o =>
-              n(o.product_id) === productId &&
-              (o.stop_order_type || o.bracket_order || n(o.bracket_stop_loss_price) || n(o.bracket_take_profit_price))
-            );
-          } catch (fallbackError) {
-            await this.log('ERROR', 'Standalone reduce-only protection failed', {
-              symbol: row.symbol, executionId: row.execution_id,
-              error: fallbackError.message, code: fallbackError.code || null,
-              status: fallbackError.status || null, details: fallbackError.details || null
-            });
-            return false;
-          }
-        }
-      }
-      const freshOrders = protectedOrders.length
-        ? protectedOrders
-        : await this.adapter.openOrders().catch(() => []);
-      protectedOrders = (Array.isArray(freshOrders) ? freshOrders : []).filter(o =>
-        n(o.product_id) === productId &&
-        (o.stop_order_type || o.bracket_order || n(o.bracket_stop_loss_price) || n(o.bracket_take_profit_price))
-      );
-    }
-
-    const near = (a, b) => {
-      const x = n(a), y = n(b);
-      if (!(x > 0 && y > 0)) return false;
-      const tol = Math.max(Math.abs(y) * 0.0005, tick > 0 ? tick * 2 : 1e-9);
-      return Math.abs(x - y) <= tol;
-    };
-    const hasCombinedBracket = protectedOrders.some(o =>
-      n(o.bracket_stop_loss_price) > 0 && n(o.bracket_take_profit_price) > 0
-    );
-    const hasSeparateStop = protectedOrders.some(o =>
-      o.stop_order_type === 'stop_loss_order' &&
-      near(o.stop_price || o.bracket_stop_loss_price, stop)
-    );
-    const hasSeparateTakeProfit = protectedOrders.some(o =>
-      o.stop_order_type === 'take_profit_order' &&
-      near(o.stop_price || o.bracket_take_profit_price, tp)
-    );
-    const bracketVerified = bracketExistsByApi || hasCombinedBracket || (hasSeparateStop && hasSeparateTakeProfit);
-    // Exchange open-orders are authoritative for the actual child order IDs.
-    // Persist the SL and TP IDs separately; the parent entry order ID is not a child ID.
-    const bracketChildOrderIds = resolveBracketChildOrderIds(protectedOrders, {
-      productId, qty, stopPrice: stop, takeProfitPrice: tp, tickSize: tick
-    });
-
-    const tp1Cid = ('TP1-' + String(row.execution_id).replace(/[^a-zA-Z0-9]/g, '')).slice(0, 32);
-    const tp1Existing = protectedOrders.find(o =>
-      o.stop_order_type === 'take_profit_order' &&
-      n(o.size) > 0 &&
-      n(o.size) < qty &&
-      (o.reduce_only === true || String(o.client_order_id || '') === tp1Cid)
-    );
-
-    let tp1OrderId = tp1Existing ? String(tp1Existing.id) : null;
-    if (!tp1OrderId) {
-      const tp1Qty = Math.max(1, Math.min(qty, roundDown(qty * n(this.currentSettings?.tp1_pct || 33) / 100, 1)));
-      const prior = await this.findExistingClient(tp1Cid);
-      if (prior) {
-        tp1OrderId = String(prior.id);
-      } else {
-        try {
-          const tp1Order = await this.adapter.placeOrder({
-            product_id: productId,
-            size: tp1Qty,
-            side: sideExit(row.side),
-            order_type: 'market_order',
-            stop_order_type: 'take_profit_order',
-            stop_price: String(tp1),
-            stop_trigger_method: 'mark_price',
-            reduce_only: true,
-            client_order_id: tp1Cid
-          });
-          tp1OrderId = String(tp1Order.id);
-          await db.upsert('dd_orders', {
-            id: String(tp1Order.id), product_id: productId, symbol: row.symbol,
-            side: sideExit(row.side), order_type: 'market_order', stop_order_type: 'take_profit_order',
-            size: tp1Qty, unfilled_size: n(tp1Order.unfilled_size), state: tp1Order.state,
-            client_order_id: tp1Cid, role: 'TP1', strategy: row.strategy, execution_id: row.execution_id, raw: tp1Order
-          }, 'client_order_id');
-        } catch (e) {
-          await this.log('ERROR', 'Recovered position TP1 placement failed', {
-            symbol: row.symbol, executionId: row.execution_id, error: e.message,
-            code: e.code || null, status: e.status || null, details: e.details || null
-          });
-          return false;
-        }
-      }
-    }
-
-    const verified = bracketVerified && !!tp1OrderId;
-    if (verified) {
-      const protectionPatch = {
-        protection_verified: true,
-        tp1_order_id: tp1OrderId,
-        updated_at: iso()
-      };
-      if (bracketChildOrderIds.stopLossOrderId) {
-        protectionPatch.protection_order_id = bracketChildOrderIds.stopLossOrderId;
-      }
-      if (bracketChildOrderIds.takeProfitOrderId) {
-        protectionPatch.tp_order_id = bracketChildOrderIds.takeProfitOrderId;
-      }
-      await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), protectionPatch);
-      await this.log('INFO', 'Recovered TESTNET position protection verified', {
-        symbol: row.symbol, executionId: row.execution_id, qty, stop, tp1, tp, tp1OrderId,
-        stopLossOrderId: bracketChildOrderIds.stopLossOrderId,
-        takeProfitOrderId: bracketChildOrderIds.takeProfitOrderId
-      });
-    }
-    return verified;
-  }
-
-  async managePositionRow(row, exchangePosition, setting, openOrders = []) {
-    const qty = Math.abs(n(exchangePosition?.size));
+  async managePositionRow(row, exchangePosition, setting) {
+    const qty = Math.abs(n(exchangePosition?.size ?? exchangePosition?.signedSize));
     if (qty <= 0) return;
 
-    // Run timeout/exit retries before bracket reconciliation. A persisted
-    // timeout must not be stranded by a temporary bracket metadata failure.
     const exitCycle = await runAutomaticPositionExitCycle({
       position: row,
       nowMs: Date.now(),
@@ -5104,148 +4818,68 @@ export class DeltaEngine {
           '&status=eq.OPEN&select=symbol,status,client_order_id,entry_order_id,sl_price,tp_price&limit=10'
       );
     } catch (error) {
-      await this.log('ERROR', 'Canonical Delta bracket lookup failed; stale engine position levels were not used', {
+      await this.log('ERROR', 'Canonical Delta protection lookup failed; recovered position remains fail-closed', {
         symbol: row.symbol, executionId: row.execution_id,
-        error: String(error?.message || error).slice(0, 220),
-        executionBlocked: true
+        error: String(error?.message || error).slice(0, 220), executionBlocked: true
       }).catch(() => {});
       return;
     }
+
     const bracketProjection = projectCanonicalDeltaBrackets(row, canonicalRows);
-    if (!bracketProjection.ok) {
-      await this.log('ERROR', 'Canonical Delta bracket levels unavailable; stale engine position levels were not used', {
-        symbol: row.symbol, executionId: row.execution_id,
-        reason: bracketProjection.reason,
-        executionBlocked: true
-      }).catch(() => {});
-      return;
-    }
-    Object.assign(row, bracketProjection.patch);
-    if (bracketProjection.changed) {
-      await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
-        ...bracketProjection.patch, updated_at: iso()
-      });
-      await this.log('INFO', 'Engine position SL/TP projection aligned to exchange-confirmed Delta bracket', {
-        symbol: row.symbol, executionId: row.execution_id,
-        stop: bracketProjection.patch.stop_price ?? row.stop_price,
-        target: bracketProjection.patch.tp_price ?? row.tp_price,
-        entryOrderId: row.entry_order_id
-      });
-    }
-    // Refresh child IDs even for positions already marked protection_verified.
-    // The verification flag can predate the child-ID persistence fix.
-    const currentBracketChildIds = resolveBracketChildOrderIds(openOrders, {
-      productId: n(row.product_id || exchangePosition?.product_id),
-      qty,
-      stopPrice: row.stop_price,
-      takeProfitPrice: row.tp_price,
-      tickSize: n(this.productMap.get(row.symbol)?.tick_size) || n(row.tick_size) || 0
-    });
-    const childIdPatch = {};
-    if (currentBracketChildIds.stopLossOrderId &&
-        String(row.protection_order_id || '') !== currentBracketChildIds.stopLossOrderId) {
-      childIdPatch.protection_order_id = currentBracketChildIds.stopLossOrderId;
-    }
-    if (currentBracketChildIds.takeProfitOrderId &&
-        String(row.tp_order_id || '') !== currentBracketChildIds.takeProfitOrderId) {
-      childIdPatch.tp_order_id = currentBracketChildIds.takeProfitOrderId;
-    }
-    if (Object.keys(childIdPatch).length && row.execution_id) {
-      childIdPatch.updated_at = iso();
-      await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), childIdPatch);
-      Object.assign(row, childIdPatch);
-      await this.log('INFO', 'Existing TESTNET bracket child order IDs synchronized from exchange open orders', {
-        symbol: row.symbol, executionId: row.execution_id,
-        stopLossOrderId: currentBracketChildIds.stopLossOrderId,
-        takeProfitOrderId: currentBracketChildIds.takeProfitOrderId
-      });
-    }
-    const mark = n(exchangePosition.mark_price || this.tickerMap.get(row.symbol)?.mark_price || row.current_price);
-    const entryPrice = n(row.entry_price);
-    const originalRisk = Math.abs(entryPrice - n(row.stop_price));
-    const atBreakeven = Math.abs(n(row.stop_price) - entryPrice) <= Math.max(
-      n(this.productMap.get(row.symbol)?.tick_size) || 0, entryPrice * 1e-8
-    );
-    const reachedHalfR = originalRisk > 0 && (row.side === 'BUY'
-      ? mark >= entryPrice + originalRisk * 0.5
-      : mark <= entryPrice - originalRisk * 0.5);
-    if (!atBreakeven && reachedHalfR) {
-      const stopOrderId = Number(row.protection_order_id || currentBracketChildIds.stopLossOrderId);
-      if (!Number.isSafeInteger(stopOrderId) || stopOrderId <= 0) {
-        await this.log('ERROR', 'Breakeven trigger reached but verified SL child order ID is missing; existing protection left unchanged', {
-          symbol: row.symbol, executionId: row.execution_id, mark, entryPrice,
-          originalRisk, qty, executionBlocked: true
-        });
-        return;
-      }
-      const tick = n(this.productMap.get(row.symbol)?.tick_size);
-      const breakeven = roundTick(entryPrice, tick);
-      try {
-        await deltaExecutor.moveStopLossToPrice({
-          symbol: row.symbol, positionSide: row.side, qty,
-          stopPrice: breakeven, orderId: stopOrderId,
-          expectedProductId: n(row.product_id || exchangePosition?.product_id)
-        });
-        row.stop_price = breakeven;
+    if (bracketProjection.ok) {
+      Object.assign(row, bracketProjection.patch);
+      if (bracketProjection.changed) {
         await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
-          qty, current_price: mark, stop_price: breakeven, updated_at: iso()
-        });
-        await this.log('INFO', 'Position reached +0.5R; exchange SL moved to breakeven and verified', {
-          symbol: row.symbol, executionId: row.execution_id, side: row.side,
-          entryPrice, mark, originalRisk, stopPrice: breakeven, stopOrderId
-        });
-      } catch (error) {
-        await this.log('ERROR', 'Breakeven stop modification failed; original exchange SL retained and position management failed closed', {
-          symbol: row.symbol, executionId: row.execution_id, stopOrderId,
-          error: String(error?.message || error).slice(0, 220), executionBlocked: true
+          ...bracketProjection.patch, updated_at: iso()
         });
       }
-      return;
+    } else {
+      // Passing absent levels to the executor intentionally invokes its
+      // emergency-close branch rather than retaining an unverified position.
+      row.stop_price = null;
+      row.tp_price = null;
+      await this.log('ERROR', 'Canonical Delta SL/TP levels unavailable for recovered position', {
+        symbol: row.symbol, executionId: row.execution_id,
+        reason: bracketProjection.reason, executionBlocked: true
+      }).catch(() => {});
     }
-    const fee = n(this.productMap.get(row.symbol)?.taker_commission_rate);
-    if (qty <= 0) return;
-    if (!row.protection_verified) {
-      const protectedNow = await this.ensurePositionProtection(row, exchangePosition, openOrders);
-      if (!protectedNow) {
-        await this.log('ERROR', 'Unprotected engine position remains blocked from management', {
-          symbol: row.symbol, executionId: row.execution_id, qty
-        });
-        return;
-      }
-      row.protection_verified = true;
-    }
-    const changed = qty < n(row.initial_qty) && !row.tp1_done;
-    if (changed) {
-      const be = row.side === 'BUY' ? n(row.entry_price) * (1 + 2 * fee) : n(row.entry_price) * (1 - 2 * fee);
-      const rounded = roundTick(be, n(this.productMap.get(row.symbol)?.tick_size));
-      await this.adapter.editBracket({
-        id: Number(row.entry_order_id), product_id: row.product_id,
-        bracket_stop_loss_price: String(rounded),
-        bracket_stop_trigger_method: 'mark_price'
-      });
-      await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
-        qty, tp1_done: true, stop_price: rounded, current_price: mark, updated_at: iso()
-      });
-      await this.log('INFO', 'TP1 detected; stop moved to break-even plus fees', { symbol: row.symbol, qty, stop: rounded });
-      return;
-    }
-    let stop = n(row.stop_price);
-    if (row.tp1_done && originalRisk > 0) {
-      const candidate = row.side === 'BUY' ? mark - originalRisk : mark + originalRisk;
-      const favorable = row.side === 'BUY' ? candidate > stop : candidate < stop;
-      if (favorable) {
-        const rounded = roundTick(candidate, n(this.productMap.get(row.symbol)?.tick_size));
-        await this.adapter.editBracket({
-          id: Number(row.entry_order_id), product_id: row.product_id,
-          bracket_stop_loss_price: String(rounded),
-          bracket_stop_trigger_method: 'mark_price'
-        });
-        stop = rounded;
-      }
-    }
-    await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
-      qty, current_price: mark, stop_price: stop, updated_at: iso()
+
+    const result = await deltaExecutor.ensureExistingPositionProtection({
+      ...row,
+      symbol: row.symbol,
+      product_id: row.product_id || exchangePosition?.product_id,
+      qty,
+      side: row.side || exchangePosition?.side,
+      stop_price: row.stop_price,
+      tp_price: row.tp_price
     });
+
+    if (result?.state === 'PROTECTED' && result.protection_verified === true) {
+      const patch = {
+        qty: result.qty,
+        current_price: n(exchangePosition.mark_price || row.current_price),
+        protection_verified: true,
+        protection_order_id: result.stop_loss_order_id,
+        tp_order_id: result.take_profit_order_id,
+        updated_at: iso()
+      };
+      await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), patch);
+      Object.assign(row, patch);
+      return;
+    }
+
+    if (result?.exchange_position_flat === true) {
+      await db.update('dd_positions', 'execution_id=eq.' + encodeURIComponent(row.execution_id), {
+        qty: 0, protection_verified: false, updated_at: iso()
+      });
+      row.qty = 0;
+      return;
+    }
+
+    await this.log('ERROR', 'Recovered position did not reach verified protection or confirmed flat state', {
+      symbol: row.symbol, executionId: row.execution_id, qty,
+      state: result?.state || 'UNKNOWN', executionBlocked: true
+    }).catch(() => {});
   }
 
   async reconcile() {
