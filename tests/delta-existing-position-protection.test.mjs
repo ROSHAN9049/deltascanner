@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDeltaExecutor } from '../worker/execution/delta-executor.mjs';
 
-function fixture({ failProtection = false } = {}) {
+function fixture({ failProtection = false, existingStop = false } = {}) {
   let position = {
     id: 77, product_id: 1, product_symbol: 'BTCUSD', symbol: 'BTCUSD',
     size: 2, entry_price: 100, mark_price: 101, state: 'open'
@@ -10,6 +10,17 @@ function fixture({ failProtection = false } = {}) {
   let nextId = 500;
   const orders = new Map();
   const activeOrders = [];
+  let postCount = 0;
+  if (existingStop) {
+    const stop = {
+      id: 450, product_id: 1, product_symbol: 'BTCUSD', symbol: 'BTCUSD',
+      side: 'sell', size: 2, unfilled_size: 2, state: 'open',
+      reduce_only: true, stop_order_type: 'stop_loss_order', stop_price: '95',
+      client_order_id: 'existing-stop'
+    };
+    orders.set(stop.id, stop);
+    activeOrders.push(stop);
+  }
   const dbOrders = new Map();
   const dbPositions = new Map();
   const database = {
@@ -65,6 +76,7 @@ function fixture({ failProtection = false } = {}) {
       return row ? reply(row) : reply({ error: 'not found' }, 404);
     }
     if (method === 'POST' && path === '/v2/orders') {
+      postCount += 1;
       const body = JSON.parse(options.body || '{}');
       if (failProtection && body.stop_order_type) return reply(null, 400);
       const id = ++nextId;
@@ -98,7 +110,7 @@ function fixture({ failProtection = false } = {}) {
     },
     fetchImpl, database
   });
-  return { executor, dbPositions, getPosition: () => position, orders };
+  return { executor, dbPositions, getPosition: () => position, orders, getPostCount: () => postCount };
 }
 
 const recovered = {
@@ -122,6 +134,17 @@ test('recovered position is protected only after exchange read-back of both redu
   const children = [...f.orders.values()].filter(order => order.stop_order_type);
   assert.equal(children.length, 2);
   assert.ok(children.every(order => order.reduce_only === true && order.size === 2));
+});
+
+
+test('recovered position reuses a verified existing SL and creates only the missing TP', async () => {
+  const f = fixture({ existingStop: true });
+  const result = await f.executor.ensureExistingPositionProtection(recovered);
+  assert.equal(result.state, 'PROTECTED');
+  assert.equal(result.protection_verified, true);
+  assert.equal(f.getPostCount(), 1);
+  assert.equal(result.stop_loss_order_id, '450');
+  assert.ok(result.take_profit_order_id);
 });
 
 test('recovered position with failed protection is emergency-closed and confirmed flat', async () => {
