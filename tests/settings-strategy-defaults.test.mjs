@@ -14,11 +14,10 @@ test('Strategy Defaults documents the implemented Momentum RSI gate',()=>{
   assert.doesNotMatch(settings,/RSI 54–68 \/ 32–46/);
 });
 
-test('Strategy Defaults accurately names Scalping entry and trend timeframes',()=>{
-  assert.match(settings,/Scalping: 1m EMA entry \+ 5m\/15m trend \+ RSI \+ VWAP \+ adaptive volume gate \+ minimum SL distance ≥1\.50%/);
-  assert.doesNotMatch(settings,/Scalping: 1m\/5m EMA \+ RSI \+ VWAP/);
+test('Strategy Defaults accurately describes Sniper Scalping',()=>{
+  assert.match(settings,/Scalping: 1m liquidity sweep \\+ reclaim \\+ 5m EMA9\\/21 trend \\+ >2\\.5x volume \\+ sweep-wick SL \\(0\\.1% buffer\\) \\+ fixed 3R TP \\(no trailing\\)/);
+  assert.doesNotMatch(settings,/Scalping: 1m EMA entry.*VWAP/);
 });
-
 test('Strategy Defaults is Delta Testnet-focused and discloses exit-safety limitations',()=>{
   assert.match(settings,/Exits: Verify Delta Testnet exit orders and close events in the Delta Testnet Positions tab/);
   assert.match(settings,/Trailing stop: Do not assume trailing protection unless it is confirmed by the Delta Testnet execution configuration/);
