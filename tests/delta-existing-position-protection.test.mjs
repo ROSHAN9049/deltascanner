@@ -80,7 +80,7 @@ function fixture({ failProtection = false, existingStop = false } = {}) {
       const body = JSON.parse(options.body || '{}');
       if (failProtection && body.stop_order_type) return reply(null, 400);
       const id = ++nextId;
-      const emergency = String(body.client_order_id || '').startsWith('DDE-');
+      const emergency = body.reduce_only === true && body.order_type === 'market_order' && !body.stop_order_type;
       const row = {
         id, product_id: body.product_id, product_symbol: 'BTCUSD', symbol: 'BTCUSD',
         side: body.side, size: body.size, unfilled_size: emergency ? 0 : body.size,
@@ -154,6 +154,6 @@ test('recovered position with failed protection is emergency-closed and confirme
   assert.equal(result.protection_verified, false);
   assert.equal(result.exchange_position_flat, true);
   assert.equal(f.getPosition(), null);
-  assert.equal([...f.orders.values()].filter(order => String(order.client_order_id).startsWith('DDE-')).length, 1);
+  assert.equal([...f.orders.values()].filter(order => order.reduce_only === true && order.order_type === 'market_order' && !order.stop_order_type).length, 1);
   assert.notEqual(f.dbPositions.get(recovered.execution_id)?.protection_verified, true);
 });
