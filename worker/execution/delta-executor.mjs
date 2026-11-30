@@ -2048,9 +2048,10 @@ export function createDeltaExecutor({
       const tick = numberOrNull(product.tick_size) || 0;
       const stop = numberOrNull(position.sl_price ?? position.stop_price ?? exchangePosition.sl_price);
       const target = numberOrNull(position.tp_price ?? position.take_profit_price ?? exchangePosition.tp_price);
-      const validLevels = stop > 0 && target > 0 &&
-        (side === 'BUY' ? stop < (exchangePosition.entry_price || Infinity) && target > (exchangePosition.entry_price || 0)
-          : target < (exchangePosition.entry_price || Infinity) && stop > (exchangePosition.entry_price || 0));
+      const entryPrice = numberOrNull(exchangePosition.entry_price);
+      const validLevels = entryPrice > 0 && stop > 0 && target > 0 &&
+        (side === 'BUY' ? stop < entryPrice && target > entryPrice
+          : target < entryPrice && stop > entryPrice);
       const identity = stringOrEmpty(position.client_order_id || position.entry_order_id ||
         position.execution_id || exchangePosition.client_order_id || exchangePosition.order_id ||
         (symbol + '-' + String(exchangePosition.opened_at || 'recovered')));
@@ -2088,12 +2089,7 @@ export function createDeltaExecutor({
         return Math.abs(a - b) <= Math.max(Math.abs(b) * 0.0005, tick > 0 ? tick * 2 : 1e-9);
       };
       const exitSide = side === 'BUY' ? 'SELL' : 'BUY';
-      const openOrders = await getOpenOrders();
-      const matchingOrders = openOrders.filter(order =>
-        (numberOrNull(order.product_id) === product.id ||
-          stringOrEmpty(order.product_symbol || order.symbol).toUpperCase() === symbol) &&
-        stringOrEmpty(order.side).toUpperCase() === exitSide
-      );
+      let matchingOrders = [];
 
       async function readVerifiedChild(stopType, expectedPrice) {
         const candidates = matchingOrders.filter(order =>
@@ -2118,6 +2114,12 @@ export function createDeltaExecutor({
       }
 
       try {
+        const openOrders = await getOpenOrders();
+        matchingOrders = openOrders.filter(order =>
+          (numberOrNull(order.product_id) === product.id ||
+            stringOrEmpty(order.product_symbol || order.symbol).toUpperCase() === symbol) &&
+          stringOrEmpty(order.side).toUpperCase() === exitSide
+        );
         let stopOrder = await readVerifiedChild('stop_loss_order', stop);
         let takeProfitOrder = await readVerifiedChild('take_profit_order', target);
         const suffix = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 12).toUpperCase();
