@@ -4892,7 +4892,13 @@ export class DeltaEngine {
     const local = await db.select('dd_positions', 'qty=gt.0&order=updated_at.desc');
     // The Options executor owns its complete exit/protection lifecycle. Run it
     // once per reconciliation cycle; never route Options rows through Futures.
-    await deltaExecutor.monitorOptionsExits();
+    try {
+      await deltaExecutor.monitorOptionsExits();
+    } catch (error) {
+      await this.log('ERROR', 'Options exit monitor failed; Options remain blocked from Futures management', {
+        error: String(error?.message || error).slice(0, 220), executionBlocked: true
+      }).catch(() => {});
+    }
     for (const row of local || []) {
       if (String(row.strategy || '').toUpperCase() === 'OPTIONS_BUY') continue;
       const ep = exchangePositions.find(p => String(p.product_symbol || p.symbol) === String(row.symbol));
