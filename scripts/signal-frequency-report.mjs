@@ -175,51 +175,6 @@ function reasonSql(jsonExpression) {
   ].join('\n');
 }
 
-function buildEventCorrelationSql() {
-  return [
-    'WITH actionable AS (',
-    '  SELECT id, UPPER(symbol) AS symbol_key, UPPER(COALESCE(side, \'\')) AS side_key, captured_at',
-    '  FROM public.dd_signals',
-    "  WHERE captured_at > NOW() - INTERVAL '7 days'",
-    '    AND ready IS TRUE',
-    "    AND CASE WHEN jsonb_typeof(blocked_reasons) = 'array' THEN jsonb_array_length(blocked_reasons) = 0 ELSE FALSE END",
-    '), targets AS (',
-    '  SELECT event_id AS target_id, UPPER(symbol) AS symbol_key, UPPER(COALESCE(side, \'\')) AS side_key, event_at AS target_at',
-    '  FROM public.dd_tradetron_events',
-    "  WHERE event_at > NOW() - INTERVAL '7 days' AND event_at IS NOT NULL AND NULLIF(BTRIM(symbol), '') IS NOT NULL",
-    '), pairs AS (',
-    '  SELECT s.id AS signal_id, t.target_id,',
-    '    COUNT(*) OVER (PARTITION BY s.id) AS signal_candidates,',
-    '    COUNT(*) OVER (PARTITION BY t.target_id) AS target_candidates',
-    '  FROM actionable s JOIN targets t',
-    '    ON s.symbol_key = t.symbol_key',
-    "   AND (s.side_key = '' OR t.side_key = '' OR s.side_key = t.side_key)",
-    "   AND s.captured_at BETWEEN t.target_at - INTERVAL '5 minutes' AND t.target_at + INTERVAL '5 minutes'",
-    '), signal_pairs AS (',
-    '  SELECT signal_id, COUNT(*) AS candidates',
-    '  FROM pairs GROUP BY signal_id',
-    '), target_pairs AS (',
-    '  SELECT target_id, COUNT(*) AS candidates',
-    '  FROM pairs GROUP BY target_id',
-    '), source_stats AS (',
-    '  SELECT COUNT(*)::text AS total, COUNT(*) FILTER (WHERE NULLIF(BTRIM(symbol_key), \'\') IS NOT NULL AND captured_at IS NOT NULL)::text AS with_keys',
-    '  FROM actionable',
-    '), target_stats AS (',
-    '  SELECT COUNT(*)::text AS total, COUNT(*) FILTER (WHERE NULLIF(BTRIM(symbol_key), \'\') IS NOT NULL AND target_at IS NOT NULL)::text AS with_keys',
-    '  FROM targets',
-    ')',
-    'SELECT',
-    '  (SELECT total FROM source_stats) AS source_rows,',
-    '  (SELECT with_keys FROM source_stats) AS source_rows_with_keys,',
-    '  (SELECT total FROM target_stats) AS target_rows,',
-    '  (SELECT with_keys FROM target_stats) AS target_rows_with_keys,',
-    '  (SELECT COUNT(*)::text FROM pairs WHERE signal_candidates = 1 AND target_candidates = 1) AS unique_matches,',
-    "  (SELECT COUNT(DISTINCT p.signal_id)::text FROM pairs p WHERE p.signal_candidates > 1 OR p.target_candidates > 1) AS ambiguous_source_rows,",
-    "  (SELECT COUNT(DISTINCT p.target_id)::text FROM pairs p WHERE p.signal_candidates > 1 OR p.target_candidates > 1) AS ambiguous_target_rows,",
-    "  ((SELECT COUNT(*) FROM actionable) - (SELECT COUNT(*) FROM signal_pairs))::text AS unmatched_source_rows,",
-    "  ((SELECT COUNT(*) FROM targets) - (SELECT COUNT(*) FROM target_pairs))::text AS unmatched_target_rows"
-  ].join('\n');
-}
 function buildTradeCorrelationSql() {
   return [
     'WITH actionable AS (',
@@ -371,54 +326,6 @@ async function main() {
 
     const persistedBlocks = await optionalQuery(pool, reasonSql('s.blocked_reasons'), 'Strategy/block-reason');
     const detailBlocks = await optionalQuery(pool, reasonSql("s.details->'blocked'"), 'details.blocked');
-    const eventColumnsResult = await optionalQuery(pool, [
-      'SELECT column_name, data_type, is_nullable',
-      'FROM information_schema.columns',
-      "WHERE table_schema = 'public' AND table_name = 'dd_tradetron_events'",
-      'ORDER BY ordinal_position'
-    ].join('\n'), 'Tradetron event schema');
-    const eventColumns = eventColumnsResult.rows || [];
-    const eventHasKeys = ['event_id', 'symbol', 'side', 'event_at'].every(name => eventColumns.some(row => row.column_name === name));
-    let eventSummary = { total: null, min: null, max: null, validTimestamps: null, tableExists: eventColumns.length > 0 };
-    let eventCorrelation = null;
-    let eventCorrelationError = null;
-    if (eventHasKeys) {
-      const eventSummaryResult = await optionalQuery(pool, [
-        'SELECT COUNT(*)::text AS total,',
-        '  COUNT(*) FILTER (WHERE event_at IS NOT NULL)::text AS valid_timestamps,',
-        '  MIN(event_at) AS min_event_at, MAX(event_at) AS max_event_at',
-        'FROM public.dd_tradetron_events',
-        "WHERE event_at > NOW() - INTERVAL '7 days'"
-      ].join('\n'), 'Tradetron event coverage');
-      if (eventSummaryResult.ok) {
-        const row = eventSummaryResult.rows[0] || {};
-        eventSummary = {
-          total: count(row.total),
-          validTimestamps: count(row.valid_timestamps),
-          min: dateIso(row.min_event_at),
-          max: dateIso(row.max_event_at),
-          tableExists: true
-        };
-        if (eventSummary.total > 0) {
-          const matchResult = await optionalQuery(pool, buildEventCorrelationSql(), 'Tradetron event correlation');
-          if (matchResult.ok) {
-            const r = matchResult.rows[0] || {};
-            eventCorrelation = {
-              sourceRows: count(r.source_rows),
-              sourceRowsWithKeys: count(r.source_rows_with_keys),
-              targetRows: count(r.target_rows),
-              targetRowsWithKeys: count(r.target_rows_with_keys),
-              uniqueMatches: count(r.unique_matches),
-              ambiguousSourceRows: count(r.ambiguous_source_rows),
-              ambiguousTargetRows: count(r.ambiguous_target_rows),
-              unmatchedSourceRows: count(r.unmatched_source_rows),
-              unmatchedTargetRows: count(r.unmatched_target_rows)
-            };
-          } else eventCorrelationError = matchResult.error;
-        }
-      } else eventCorrelationError = eventSummaryResult.error;
-    }
-
     const tradeColumnsResult = await optionalQuery(pool, [
       'SELECT column_name, data_type, is_nullable',
       'FROM information_schema.columns',
@@ -529,25 +436,6 @@ async function main() {
     }
     const strategyReasons = reasonSummary(persistedBlocks);
     const detailReasons = reasonSummary(detailBlocks);
-    const publishedEventCorrelation = publicCorrelation(eventCorrelation, eventSummary.total, 'dd_tradetron_events within ±5 minutes');
-    if (eventSummary.total === 0 && eventSummary.tableExists) {
-      publishedEventCorrelation.count = 'UNKNOWN';
-      publishedEventCorrelation.confidence = 'UNKNOWN';
-      publishedEventCorrelation.note = 'No event rows exist in the 7-day window; this does not prove that no outbound delivery occurred.';
-      publishedEventCorrelation.diagnostics = { targetRows: 0, definiteMatches: 0 };
-    } else if (!eventSummary.tableExists) {
-      publishedEventCorrelation.count = 'UNKNOWN';
-      publishedEventCorrelation.confidence = 'UNKNOWN';
-      publishedEventCorrelation.note = 'dd_tradetron_events is unavailable or its required columns do not exist.';
-    } else if (eventSummary.total === null) {
-      publishedEventCorrelation.count = 'UNKNOWN';
-      publishedEventCorrelation.confidence = 'UNKNOWN';
-      publishedEventCorrelation.note = 'Event schema/coverage could not be verified; event count and correlation are UNKNOWN.';
-    } else if (eventCorrelationError) {
-      publishedEventCorrelation.count = 'UNKNOWN';
-      publishedEventCorrelation.confidence = 'UNKNOWN';
-      publishedEventCorrelation.note = 'Event correlation query failed; details are available in the report error field.';
-    }
     const publishedTradeCorrelation = publicCorrelation(tradeCorrelation, tradeSummary.total, 'dd_trades opened_at within ±5 minutes of action-ready signals');
     if (!tradeTableExists) {
       publishedTradeCorrelation.count = 'UNKNOWN';
@@ -598,9 +486,6 @@ async function main() {
         recommendedActions.push('Unique ready (symbol, strategy, date) tuples average above 8/day; investigate repeated opportunities/over-signaling before any reviewed recalibration.');
       }
     }
-    if (eventSummary.tableExists && eventSummary.total === 0) {
-      recommendedActions.push('dd_tradetron_events has zero rows in the last 7 days. Event correlation is UNKNOWN; investigate webhook delivery/configuration separately, without treating the event count as proof no deliveries occurred.');
-    }
     if (tradeTableExists && tradeSummary.total === 0) {
       recommendedActions.push('dd_trades has zero rows with opened_at in the last 7 days. Check closed-trade recording/history separately; this table only records closed trades and is not a raw-fill ledger.');
     }
@@ -633,14 +518,6 @@ async function main() {
           uniqueSymbolStrategyCombos: count(summary.unique_symbol_strategy),
           activeUtcDatesInWindow: activeDays,
           dailyAggregateRows: observedDates
-        },
-        dd_tradetron_events: {
-          tableExists: eventSummary.tableExists,
-          last7DaysRows: eventSummary.total,
-          validTimestampRows: eventSummary.validTimestamps,
-          minEventAt: eventSummary.min,
-          maxEventAt: eventSummary.max,
-          correlationError: eventCorrelationError
         },
         dd_trades: {
           ...tradeSummary,
@@ -722,11 +599,9 @@ async function main() {
         step1ConfirmedStage: { count: confirmed, note: 'CONFIRMED stage observations; may not be ready.' },
         step2ReadyTrue: { count: ready, note: 'All observations where ready IS TRUE; independent of stage label.' },
         step3ReadyAndNoBlockers: { count: actionReady, note: 'ready IS TRUE and blocked_reasons is a JSON array of length zero.' },
-        step4TradetronEventCorrelation: publishedEventCorrelation,
-        step5ClosedTradeCorrelation: publishedTradeCorrelation,
+        step4ClosedTradeCorrelation: publishedTradeCorrelation,
         recordedClosedTradesLast7Days: tradeSummary.total,
         correlationConfidence: {
-          tradetronEvents: publishedEventCorrelation.confidence,
           closedTrades: publishedTradeCorrelation.confidence
         }
       },
@@ -741,7 +616,6 @@ async function main() {
     renderTable('Coverage', ['Source', 'Rows', 'Min time', 'Max time', 'Notes'], [
       ['dd_signals all-time', allTimeRows, oldest || 'N/A', newest || 'N/A', 'Actual oldest-row age: ' + (retentionDays === null ? 'N/A' : round(retentionDays) + ' days')],
       ['dd_signals last 7d', total, dateIso(summary.min_captured_at) || 'N/A', dateIso(summary.max_captured_at) || 'N/A', 'No LIMIT; aggregate query'],
-      ['dd_tradetron_events last 7d', eventSummary.total === null ? 'UNKNOWN' : eventSummary.total, eventSummary.min || 'N/A', eventSummary.max || 'N/A', eventSummary.tableExists ? 'Event rows are not proof of outbound delivery' : 'Table/schema unavailable'],
       ['dd_trades opened last 7d', tradeSummary.total === null ? 'UNKNOWN' : tradeSummary.total, tradeSummary.min || 'N/A', tradeSummary.max || 'N/A', tradeTableExists ? 'Closed trades, not raw fills' : 'Table unavailable']
     ], 35);
     console.log('dd_signals unique symbols: ' + count(summary.unique_symbols));
@@ -799,13 +673,10 @@ async function main() {
       ['1. CONFIRMED stage', confirmed, 'Not equivalent to ready=true'],
       ['2. ready=true', ready, 'Readiness flag from persisted signal row'],
       ['3. ready=true + no blockers', actionReady, 'Blocker array must be empty'],
-      ['4. Tradetron event correlation', publishedEventCorrelation.count, publishedEventCorrelation.note],
-      ['5. dd_trades correlation', publishedTradeCorrelation.count, publishedTradeCorrelation.note],
+      ['4. dd_trades correlation', publishedTradeCorrelation.count, publishedTradeCorrelation.note],
       ['Recorded dd_trades rows', tradeSummary.total === null ? 'UNKNOWN' : tradeSummary.total, 'Actual closed-trade records opened in the last 7 days']
     ], 44);
-    console.log('Event correlation confidence: ' + publishedEventCorrelation.confidence);
     console.log('Trade correlation confidence: ' + publishedTradeCorrelation.confidence);
-    console.log('dd_tradetron_events rows in window: ' + (eventSummary.total === null ? 'UNKNOWN' : eventSummary.total));
     console.log('dd_trades rows in window: ' + (tradeSummary.total === null ? 'UNKNOWN' : tradeSummary.total));
     console.log('');
 
