@@ -214,7 +214,7 @@ export function sizeDeltaGridEntry({
     : makerFallback !== null ? Math.max(0, makerFallback) : 0.0006;
   const slipRate = Math.max(0, Math.min(0.0025, n(slippagePct) / 100));
   const roundTripCostsPerContract = entry * cv * 2 * (feeRate + slipRate);
-  const riskPerContract = ((entry - stop) * cv) + roundTripCostsPerContract;
+  const riskPerContract = (Math.abs(entry - stop) * cv) + roundTripCostsPerContract;
   if (!(riskPerContract > 0)) {
     return { ok: false, reason: 'GRID_REWARD_RISK_BELOW_MINIMUM' };
   }
@@ -246,7 +246,7 @@ export function sizeDeltaGridEntry({
       break;
     }
   }
-  if (!(target > entry && rewardPerContract !== null && rewardPerContract + 1e-8 >= riskPerContract)) {
+  if (!((short ? target < entry : target > entry) && rewardPerContract !== null && rewardPerContract + 1e-8 >= riskPerContract)) {
     return { ok: false, reason: 'GRID_REWARD_RISK_BELOW_MINIMUM' };
   }
 

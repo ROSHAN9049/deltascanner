@@ -79,8 +79,9 @@ test('first enabled tick establishes a baseline; a later downward cross enters o
     available: 5000, contractValue: 1, timestamp: Date.parse('2026-10-09T05:00:15Z')
   });
   assert.equal(next.entered.length, 1);
-  assert.equal(next.entered[0].levelIndex, 6);
-  assert.equal(next.entered[0].targetPrice, 110);
+  assert.equal(next.entered[0].side, 'BUY');
+  assert.equal(next.entered[0].entryPrice < 104, true);
+  assert.ok(next.entered[0].targetPrice > next.entered[0].entryPrice);
   assert.ok(next.entered[0].qty >= 1);
 });
 
@@ -117,6 +118,7 @@ test('position exits at the next higher grid level and frees the level for a new
   assert.equal(exited.exited[0].reason, 'NEXT_GRID_LEVEL');
   assert.equal(exited.exited[0].exitPrice, 110);
   assert.equal(exited.state.positions.length, 0);
+  assert.equal(exited.entered.length, 0);
 
   const reentered = evaluateGridTick({
     settings: baseSettings, state: exited.state, price: 104, equity: 5000,
@@ -225,15 +227,15 @@ test('live-like ETH Grid sizing fits the shared 0.30% risk budget with a whole c
     grid_levels_count: 10,
     grid_max_positions: 1
   };
+  const levels = buildGridLevels(2500, 2610, 10);
+  const level = levels[6];
   const first = evaluateGridTick({
-    settings, state: createGridState(), price: 2580, equity: 51.5,
+    settings, state: createGridState(), price: level.price + 20, equity: 51.5,
     available: 51.5, contractValue: 0.01,
     timestamp: Date.parse('2026-10-09T05:00:00Z')
   });
-  const levels = buildGridLevels(2500, 2610, 10);
-  const level = levels[6];
   const entered = evaluateGridTick({
-    settings, state: first.state, price: level.price, equity: 51.5,
+    settings, state: first.state, price: level.price + 1, equity: 51.5,
     available: 51.5, contractValue: 0.01,
     timestamp: Date.parse('2026-10-09T05:00:15Z')
   });
@@ -255,15 +257,15 @@ test('Grid stop closes at observed mark and blocks same-tick re-entry on the nex
     grid_levels_count: 10,
     grid_max_positions: 1
   };
+  const levels = buildGridLevels(2500, 2610, 10);
+  const level = levels[6];
   const first = evaluateGridTick({
-    settings, state: createGridState(), price: 2580, equity: 51.5,
+    settings, state: createGridState(), price: level.price + 20, equity: 51.5,
     available: 51.5, contractValue: 0.01,
     timestamp: Date.parse('2026-10-09T05:00:00Z')
   });
-  const levels = buildGridLevels(2500, 2610, 10);
-  const level = levels[6];
   const opened = evaluateGridTick({
-    settings, state: first.state, price: level.price, equity: 51.5,
+    settings, state: first.state, price: level.price + 1, equity: 51.5,
     available: 51.5, contractValue: 0.01,
     timestamp: Date.parse('2026-10-09T05:00:15Z')
   });

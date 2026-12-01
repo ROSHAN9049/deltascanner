@@ -336,7 +336,7 @@ export function evaluateGridTick({
   const firstEnabledTick = cfg.enabled && !wasEnabled;
   const canEnter = cfg.enabled && cfg.valid && !state.pausedReason && !momentum.paused &&
     dataFresh && previousPrice > 0 && !firstEnabledTick && !emergencyStop && !protectiveStopHit &&
-    settings.globalPositionCapReached !== true;
+    exited.length === 0 && settings.globalPositionCapReached !== true;
   if (cfg.enabled && !cfg.valid) {
     pushEvent(state, { type: 'BLOCK', reason: 'SET_VALID_GRID_RANGE' }, at);
   }
@@ -364,11 +364,17 @@ export function evaluateGridTick({
     let riskBudget = capitalForRisk * desiredPct / 100;
     if (cfg.reduceAfterLosses && n(state.consecutiveLosses) >= 2) riskBudget *= 0.5;
     const dailyRiskLimit = Math.max(0, capitalForRisk * cfg.dailyLossPct / 100);
-    for (const level of levels) {
+    // Keep one exchange position/order per symbol (Delta one-way netting):
+    // above the centre stage the nearest BUY limit below mark; below centre
+    // stage the nearest SELL limit above mark. This avoids accidental marketable
+    // entries and never assumes hedge-mode long/short coexistence.
+    const center = Math.sqrt(cfg.lowerPrice * cfg.upperPrice);
+    const side = currentPrice >= center ? 'BUY' : 'SELL';
+    const candidateLevels = side === 'BUY' ? [...levels].reverse() : levels;
+    for (const level of candidateLevels) {
       if (state.positions.length >= cfg.maxPositions) break;
-      const side = previousPrice > level.price && currentPrice <= level.price ? 'BUY'
-        : previousPrice < level.price && currentPrice >= level.price ? 'SELL' : null;
-      if (!side || occupied.has(side + ':' + level.index)) continue;
+      if (side === 'BUY' ? !(level.price < currentPrice) : !(level.price > currentPrice)) continue;
+      if (occupied.has(side + ':' + level.index)) continue;
       const stopLevel = side === 'BUY' ? levels[level.index - 1] : levels[level.index + 1];
       const stopPrice = stopLevel
         ? (side === 'BUY' ? stopLevel.price - cfg.atrBufferPrice : stopLevel.price + cfg.atrBufferPrice)
@@ -387,8 +393,7 @@ export function evaluateGridTick({
           side, levelIndex: level.index, price: level.price }, at);
         continue;
       }
-      const riskPerContract = stopDistance * cv +
-        level.price * cv * 2 * (feeRate + slipRate);
+      const riskPerContract = stopDistance * cv + level.price * cv * 2 * (feeRate + slipRate);
       if (!(riskPerContract > 0)) continue;
       const remainingRisk = dailyRiskLimit - Math.max(0, -n(state.dayPnl)) - openRisk(state);
       const slotCount = Math.max(1, cfg.maxPositions - state.positions.length);
@@ -424,6 +429,7 @@ export function evaluateGridTick({
         price: level.price, targetPrice: position.targetPrice,
         targetLevelIndex: levels.findIndex(row => row.price === position.targetPrice),
         qty, riskUsd: positionRisk, orderPreference: 'LIMIT' }, at);
+      break;
     }
   }
 
