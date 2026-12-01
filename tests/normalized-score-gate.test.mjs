@@ -88,7 +88,7 @@ test('strategy hardReady fails closed for a null normalized score', () => {
   assert.ok(signal.blocked.includes('Normalized score below 80 or unavailable'));
 });
 test('strategy hardReady allows normalized score 85 when other gates pass', () => {
-  const signal = analyseAt(85, 'SCALPING');
+  const signal = analyseAt(85, 'MOMENTUM');
   assert.equal(signal.stage, 'CONFIRMED');
   assert.equal(signal.ready, true);
 });

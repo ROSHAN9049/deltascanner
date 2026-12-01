@@ -1,5 +1,6 @@
 import { resolveMinimumStopDistancePct, roundStopLossAwayFromEntry } from '../shared/delta-risk-policy.js';
 import { normalizeDeltaOptionTicker } from './execution/delta-options-policy.mjs';
+import { analyseSniperScalping } from './strategies/sniper-scalping.mjs';
 import { normalizeIvRank, evaluateIvRank } from './options-regime-strategy.mjs';
 const n = v => Number.isFinite(+v) ? +v : 0;
 const optionalNumber = value => {
@@ -13,6 +14,9 @@ const MAIN_DETAIL_FIELDS = Object.freeze([
   'fee',
   'rsi',
   'vwap',
+  'sweepLow', 'sweepHigh', 'previous20Low', 'previous20High',
+  'previous20VolumeSma', 'volumeRatio', 'lowerWick', 'upperWick',
+  'closeLocation', 'bodyTopFraction', 'bodyBottomFraction', 'rewardRisk', 'trailingEnabled', 'managementMode',
   'localScore',
   'candlesFresh',
   'btcRegimeOverride',
@@ -430,19 +434,13 @@ export function analyseOption(ticker, underlying, strategy, cfg = {}) {
 }
 
 function trendFor5m(c) {
-  const candles = closed(c);
-  if (candles.length < 50) return 'INSUFFICIENT_DATA';
-  const e9 = ema(c, 9), e21 = ema(c, 21), e50 = ema(c, 50), p = n(candles.at(-1)?.close);
-  if (![e9, e21, e50, p].every(value => Number.isFinite(value) && value > 0)) return 'INSUFFICIENT_DATA';
+  const e9 = ema(c, 9), e21 = ema(c, 21), e50 = ema(c, 50), p = n(closed(c).at(-1)?.close);
   if (p > e9 && e9 > e21 && e21 > e50) return 'BULL';
   if (p < e9 && e9 < e21 && e21 < e50) return 'BEAR';
   return 'FLAT';
 }
 function trendFor15m(c) {
-  const candles = closed(c);
-  if (candles.length < 50) return 'INSUFFICIENT_DATA';
   const e9 = ema(c, 9), e21 = ema(c, 21), e50 = ema(c, 50);
-  if (![e9, e21, e50].every(value => Number.isFinite(value) && value > 0)) return 'INSUFFICIENT_DATA';
   if (e9 > e21 && e21 > e50) return 'BULL';
   if (e9 < e21 && e21 < e50) return 'BEAR';
   return 'FLAT';
@@ -452,16 +450,23 @@ function roundToTick(v, tick) {
   return Math.round(v / tick) * tick;
 }
 export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg) {
+  if (strategy === 'SCALPING') {
+    return analyseSniperScalping({
+      ticker, product, c1, c5, cfg,
+      ema,
+      closed,
+      roundToTick
+    });
+  }
+
   const price = n(ticker.mark_price || ticker.close);
   const change = n(ticker.ltp_change_24h);
   const bid = n(ticker.quotes?.best_bid);
   const ask = n(ticker.quotes?.best_ask);
   const spreadPct = bid > 0 && ask > 0 ? (ask - bid) / ((ask + bid) / 2) * 100 : 99;
-  const isScalping = strategy === 'SCALPING';
 
-  // Entry indicators use the engine timeframe. Direction remains based on
-  // the 5m/15m trend stack so scalping does not become a noisy 1m-only system.
-  const entryCandles = isScalping ? c1 : c5;
+  // Momentum remains on its original 5m entry timeframe.
+  const entryCandles = c5;
   const closedEntry = closed(entryCandles);
   const closed5 = closed(c5);
   const closed15 = closed(c15);
@@ -470,23 +475,17 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
   const entryE21 = ema(entryCandles, 21);
   const entryE50 = ema(entryCandles, 50);
   const r = rsi(entryCandles);
-  const entryVolume = volumeRatio(entryCandles);
-  const contextVolume = volumeRatio(c5);
-  // Some Delta TESTNET symbols have sparse 1m prints. Require a real volume
-  // impulse on either the entry timeframe or the 5m context candle.
-  const vr = Math.max(entryVolume, contextVolume);
+  const vr = volumeRatio(entryCandles);
+  const vw = vwap(entryCandles);
   const entryAtr = atr(entryCandles);
   const a5 = atr(c5);
   const a15 = atr(c15);
-  const vw = vwap(entryCandles);
 
   const t5 = trendFor5m(c5);
   const t15 = trendFor15m(c15);
   const btcT5 = trendFor5m(btc5);
   const btcT15 = trendFor15m(btc15);
   const lastEntry = closedEntry.at(-1);
-  const candlesFresh = closedEntry.length >= (isScalping ? 20 : 30) &&
-    closed5.length >= 50 && closed15.length >= 50;
 
   const bullish = cfg.relaxedTrend === true
     ? (t5 === 'BULL' || (t5 === 'FLAT' && t15 === 'BULL'))
@@ -495,15 +494,15 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
     ? (t5 === 'BEAR' || (t5 === 'FLAT' && t15 === 'BEAR'))
     : (t5 === 'BEAR' || (t5 === 'FLAT' && t15 === 'BEAR')) && t15 !== 'BULL';
 
-  const volumeMin = n(cfg.volumeMin || (isScalping ? 0.75 : 1.0));
+  const volumeMin = n(cfg.volumeMin || 1.0);
   const antiChaseMax = n(cfg.antiChasePct || 15);
   const rangeMax = n(cfg.rangeAtrMax || 4.0);
   const emaMax = n(cfg.emaDistanceMax || 3.5);
   const spreadMax = n(cfg.spreadMaxPct || 0.35);
-  const costGateRatio = n(cfg.costGateRatio || (isScalping ? 0.25 : 0.20));
+  const costGateRatio = n(cfg.costGateRatio || 0.20);
   const btcOverrideScoreMin = n(cfg.btcOverrideScoreMin || 90);
   const btcOverrideVolumeMin = n(cfg.btcOverrideVolumeMin || 1.5);
-  const pullbackAllowanceAtr = n(cfg.pullbackAllowanceAtr || (isScalping ? 1.50 : 1.00));
+  const pullbackAllowanceAtr = n(cfg.pullbackAllowanceAtr || 1.00);
 
   const entryRoom = entryAtr > 0 ? pullbackAllowanceAtr * entryAtr : 0;
   let side = '';
@@ -525,18 +524,10 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
       : false;
   const btcOk = !btcStronglyOpposed;
 
-  const vwapTolerance = Math.max(
-    entryAtr > 0 ? entryAtr * (isScalping ? 0.35 : 0.25) : 0,
-    price > 0 ? price * (isScalping ? 0.0025 : 0.0020) : 0
-  );
   const rsiOk = side === 'BUY'
-    ? (isScalping
-      ? r >= 40 && r <= 80 && (vw <= 0 || price >= vw - vwapTolerance)
-      : r >= 45 && r <= 80)
+    ? r >= 45 && r <= 80
     : side === 'SELL'
-      ? (isScalping
-        ? r >= 20 && r <= 60 && (vw <= 0 || price <= vw + vwapTolerance)
-        : r >= 20 && r <= 55)
+      ? r >= 20 && r <= 55
       : false;
 
   const rangeAtr = entryAtr > 0 && lastEntry
@@ -546,7 +537,7 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
     ? Math.abs(price - entryE21) / entryAtr
     : 99;
 
-  const stopMin = resolveMinimumStopDistancePct(cfg.minStopPct || (isScalping ? 0.75 : 0.95)) / 100;
+  const stopMin = resolveMinimumStopDistancePct(cfg.minStopPct || 0.95) / 100;
   const atrStopPct = entryAtr > 0 ? 1.25 * entryAtr / Math.max(price, 1) : 0;
   const marketCostPct = Math.max(0, 2 * n(product.taker_commission_rate) + spreadPct / 100);
   const costFloorStopPct = costGateRatio > 0 ? marketCostPct / costGateRatio : 0;
@@ -626,8 +617,6 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
 
   const hardReady =
     !!side &&
-    candlesFresh === true &&
-    closed15.length >= 50 &&
     normalizedScorePass &&
     !!price &&
     !!riskDistance &&
@@ -644,9 +633,6 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
   const stage = hardReady ? 'CONFIRMED' : (score >= 45 || side ? 'SETUP' : 'WATCH');
   const blocked = [];
 
-  if (t5 === 'INSUFFICIENT_DATA' || t15 === 'INSUFFICIENT_DATA') {
-    blocked.push('INSUFFICIENT_DATA: EMA50 warmup requires at least 50 closed candles');
-  }
   if (!side) {
     blocked.push('No directional trigger');
   } else {
@@ -684,7 +670,7 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
     executionProductAvailable: product.executionProductAvailable !== false,
     turnover: n(ticker.turnover_usd || ticker.turnover),
     signalCandleTs, spreadPct, side, stage, score,
-    volumeSpike: vr, entryVolumeSpike: entryVolume, contextVolumeSpike: contextVolume,
+    volumeSpike: vr, entryVolumeSpike: vr, contextVolumeSpike: vr,
     rsi: r, trend: t5, confirmTrend: t15, btcTrend: btcT5, btcConfirmTrend: btcT15,
     ema21: entryE21, ema9: entryE9, ema50: entryE50,
     atrEntry: entryAtr, atr5: a5, atr15: a15, vwap: vw,
@@ -700,6 +686,6 @@ export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg
     contractValue: n(product.contract_value), tickSize: tick,
     notionalType: product.notional_type, maxLeverageNotional: n(product.max_leverage_notional),
     blocked, ready: hardReady,
-    candlesFresh
+    candlesFresh: closedEntry.length >= 30 && closed15.length >= 30 && closed5.length >= 30
   };
 }
