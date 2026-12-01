@@ -12,20 +12,18 @@ import { blockersDisplay, gateTooltip } from './gate-result.js';
 import { buildRiskGovernorGates, buildNormalizedScoreDiagnostic } from './risk-governor.js';
 import { normalizedScoreFromView as normalizedScoreFrom, visibleScoreFrom, passesScoreFilter, normalizedScoreTooltip, showAllPreferenceKey, readShowAllPreference, writeShowAllPreference } from './normalized-score-view.js';
 import { resolveDashboardRouteContext } from './dashboard-route-state.js';
-import { summarizeRotationLedger } from './rotation-ledger-state.js';
 import { assessOptionsCacheFreshness, selectCurrentOptionsCacheRows } from './options-cache-freshness.js';
 import { isManualOverrideAllowed, isManualOverrideOptionCandidate } from './options-manual-override.js';
 import { formatHealthAge, formatLeaseRemaining, formatRetentionLastRun, getEmergencyStopTooltip, getGlobalPositionCapDisplay, getWorkerStatusDisplay, getExchangeHealthDisplay } from './worker-status-display.js';
 
 const tabs = [
-  ['dashboard','Dashboard'],['rotation','Profit Rotation'],['momentum','Momentum'],
-  ['scalping','Scalping'],['grid','Grid Strategy'],['options','Options'],['positions','Positions'],['delta-testnet-positions','Delta Testnet Positions'],['trade-history','Trade History'],
-  ['pnl','PNL'],
-  // Paper Trading: placeholder only, not implemented.
-  // Hidden until a real simulation engine exists.
-  // If resurrecting: need dd_paper_trades table, paper engine,
-  // and explicit "simulated" labeling distinct from live trades.
-  ['testnet','Worker Status'],['live','Live Trading'],['analytics','Analytics'],['settings','Settings']
+  ['dashboard','Dashboard'],
+  ['strategies','Strategies'],
+  ['positions','Positions'],
+  ['trade-history','Trade History'],
+  ['analytics','Analytics'],
+  ['testnet','Worker Status'],
+  ['settings','Settings']
 ];
 const num = v => Number.isFinite(+v) ? +v : 0;
 const pct = v => { const n = safeNum(v); return n === null ? '—' : (n >= 0 ? '+' : '') + n.toFixed(2) + '%'; };
@@ -207,8 +205,6 @@ function App() {
   const positions = Array.isArray(state?.deltaTestnetPositions) ? state.deltaTestnetPositions : [];
   const accountDataProtected = state?.accountDataProtected === true;
   const tradeHistoryComplete = state?.deltaTestnetTradeRowCount != null && Number(state.deltaTestnetTradeRowCount) === trades.length;
-  const rotationLedger = Array.isArray(state?.ledger) ? state.ledger : [];
-  const rotationLedgerComplete = state?.ledgerRowCount != null && Number(state.ledgerRowCount) === rotationLedger.length;
   const signalRows = Array.isArray(state?.signalCache)
     ? state.signalCache
     : Array.isArray(state?.signals) ? state.signals : [];
@@ -484,22 +480,27 @@ function App() {
     </div>
     {stale ? <div className="danger">⚠ WORKER HEARTBEAT / MARKET TICK STALE FOR MORE THAN 3 MINUTES. NEW ENTRIES MUST BE TREATED AS BLOCKED.</div> : null}
     {error || marketError ? <div className="error">{error || marketError}</div> : null}
-    <nav>{tabs.map(([id,label]) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}{id === 'live' ? ' 🔒' : ''}</button>)}</nav>
-    {accountDataProtected ? <div className="danger">🔒 ACCOUNT DATA LOCKED — Enter ENGINE_SECRET in Settings to view private positions, closed trades, P&amp;L, rotation ledger, Grid state, and account-specific logs. Hidden data is not zero.</div> : null}
+    <nav>{tabs.map(([id,label]) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>)}</nav>
+    {accountDataProtected ? <div className="danger">🔒 ACCOUNT DATA LOCKED — Enter ENGINE_SECRET in Settings to view private positions, closed trades, P&amp;L, strategy state, and account-specific logs. Hidden data is not zero.</div> : null}
 
     {tab === 'dashboard' && <Dashboard market={market} settings={settings} health={health} positions={positions} accountDataProtected={accountDataProtected} signals={signals} activity={state?.activity || null} deltaTestnetOpenPositionCount={state?.deltaTestnetOpenPositionCount ?? null} deltaTestnetOrders={deltaTestnetOrders} deltaTestnetOrderCount={state?.deltaTestnetOrderCount ?? null} deltaTestnetClosedTodayCount={state?.deltaTestnetClosedTodayCount ?? null} deltaTestnetClosedTodayPnl={state?.deltaTestnetClosedTodayPnl ?? null} deltaTestnetClosedTodayPnlComplete={state?.deltaTestnetClosedTodayPnlComplete === true} executionCoverage={executionCoverage} routeContext={dashboardRouteContext} onInspect={setInspect} inspect={selected} logs={logs} latestOrderLatencyMs={latestOrderLatencyMs ?? null} latestOrderSlippageBps={latestOrderSlippageBps ?? null} orderTelemetry={Array.isArray(orderTelemetry) ? orderTelemetry : []} />}
-    {tab === 'rotation' && <Rotation ledger={rotationLedger} accountDataProtected={accountDataProtected} ledgerComplete={rotationLedgerComplete} ledgerRowCount={state?.ledgerRowCount ?? null} fillSyncState={state?.deltaTestnetFillSyncState || null} fillCount={state?.deltaTestnetFillCount ?? null} />}
-    {tab === 'momentum' && <EngineView engine="MOMENTUM" signals={signals} entrySafetyBlocked={routeSafetyBlocked} entrySafetyReason={routeSafetyReason} openPositionSymbols={openPositionSymbols} />}
-    {tab === 'scalping' && <EngineView engine="SCALPING" signals={signals} entrySafetyBlocked={routeSafetyBlocked} entrySafetyReason={routeSafetyReason} openPositionSymbols={openPositionSymbols} />}
-    {tab === 'grid' && <GridStrategy settings={settings} market={market} busy={busy} mutate={mutate} accountDataProtected={accountDataProtected} gridEntrySafety={executionCoverage?.gridEntrySafety || null} executionMode={executionCoverage?.deltaExecutionMode || 'disabled'} testnetDiagnostics={executionCoverage?.gridTestnetDiagnostics || null} apiGridExecutionAllowed={executionCoverage?.gridExecutionAllowed === true} apiGridTrailingEnvironmentEnabled={executionCoverage?.gridTrailingEnvironmentEnabled === true} workerGridAutoRangeEnvironmentEnabled={executionCoverage?.workerGridAutoRangeEnvironmentEnabled ?? null} workerGridAutoRangeHeartbeatFresh={executionCoverage?.workerGridAutoRangeHeartbeatFresh === true} apiGridSymbols={executionCoverage?.gridRequestedSymbolPool || executionCoverage?.gridSymbols || []} apiGridRejectedPoolSymbols={executionCoverage?.gridRejectedPoolSymbols || []} apiGridMaxConcurrentSymbols={executionCoverage?.gridMaxConcurrentSymbols ?? 2} />}
-    {tab === 'options' && <OptionsView settings={settings} optionCache={optionCache} executionCoverage={state?.executionCoverage || null} apiHealth={health} accountDataProtected={accountDataProtected} optionsBusy={optionsBusy} onPreview={requestOptionsPreview} />}
-    {tab === 'positions' && <Positions rows={positions} accountDataProtected={accountDataProtected} />}
-    {tab === 'delta-testnet-positions' && <DeltaTestnetPositions rows={state?.deltaTestnetPositions || []} accountDataProtected={accountDataProtected} mode={executionCoverage?.deltaExecutionMode || 'disabled'} />}
-    {tab === 'trade-history' && <UnifiedTradeHistory futuresTrades={trades} optionPositions={optionsTradePositions} optionOrders={optionsTradeOrders} fillRows={fillRows} deltaOrders={deltaTestnetOrders} accountDataProtected={accountDataProtected} futuresComplete={tradeHistoryComplete} optionsComplete={state?.optionsTradeHistoryComplete === true} fillComplete={state?.deltaTestnetFillHistoryComplete === true} />}
-    {tab === 'pnl' && <PNL trades={trades} settings={settings} accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} tradeRowCount={state?.deltaTestnetTradeRowCount ?? null} fillSyncState={state?.deltaTestnetFillSyncState || null} fillCount={state?.deltaTestnetFillCount ?? null} walletSyncState={state?.deltaTestnetWalletTransactionSyncState || null} walletTransactionCount={state?.deltaTestnetWalletTransactionCount ?? null} />}
-    {tab === 'paper' && <Panel title="Paper Trading"><div className="lockedText">Scanner is signal-only. Paper execution is not enabled. Direct orders are restricted to Delta Exchange Testnet.</div></Panel>}
+    {tab === 'strategies' && <div className="strategySections">
+      <section className="strategySection"><h2 className="strategySectionTitle">Momentum</h2><EngineView engine="MOMENTUM" signals={signals} entrySafetyBlocked={routeSafetyBlocked} entrySafetyReason={routeSafetyReason} openPositionSymbols={openPositionSymbols} /></section>
+      <section className="strategySection"><h2 className="strategySectionTitle">Scalping</h2><EngineView engine="SCALPING" signals={signals} entrySafetyBlocked={routeSafetyBlocked} entrySafetyReason={routeSafetyReason} openPositionSymbols={openPositionSymbols} /></section>
+      <section className="strategySection"><h2 className="strategySectionTitle">Grid Strategy</h2><GridStrategy settings={settings} market={market} busy={busy} mutate={mutate} accountDataProtected={accountDataProtected} gridEntrySafety={executionCoverage?.gridEntrySafety || null} executionMode={executionCoverage?.deltaExecutionMode || 'disabled'} testnetDiagnostics={executionCoverage?.gridTestnetDiagnostics || null} apiGridExecutionAllowed={executionCoverage?.gridExecutionAllowed === true} apiGridTrailingEnvironmentEnabled={executionCoverage?.gridTrailingEnvironmentEnabled === true} workerGridAutoRangeEnvironmentEnabled={executionCoverage?.workerGridAutoRangeEnvironmentEnabled ?? null} workerGridAutoRangeHeartbeatFresh={executionCoverage?.workerGridAutoRangeHeartbeatFresh === true} apiGridSymbols={executionCoverage?.gridRequestedSymbolPool || executionCoverage?.gridSymbols || []} apiGridRejectedPoolSymbols={executionCoverage?.gridRejectedPoolSymbols || []} apiGridMaxConcurrentSymbols={executionCoverage?.gridMaxConcurrentSymbols ?? 2} /></section>
+      <section className="strategySection"><h2 className="strategySectionTitle">Options</h2><OptionsView settings={settings} optionCache={optionCache} executionCoverage={state?.executionCoverage || null} apiHealth={health} accountDataProtected={accountDataProtected} optionsBusy={optionsBusy} onPreview={requestOptionsPreview} /></section>
+    </div>}
+    
+    
+    
+    
+    
+    {tab === 'positions' && <DeltaTestnetPositions rows={positions} accountDataProtected={accountDataProtected} mode={executionCoverage?.deltaExecutionMode || 'disabled'} />}
+    {tab === 'trade-history' && <><UnifiedTradeHistory futuresTrades={trades} optionPositions={optionsTradePositions} optionOrders={optionsTradeOrders} fillRows={fillRows} deltaOrders={deltaTestnetOrders} accountDataProtected={accountDataProtected} futuresComplete={tradeHistoryComplete} optionsComplete={state?.optionsTradeHistoryComplete === true} fillComplete={state?.deltaTestnetFillHistoryComplete === true} /><PNL trades={trades} settings={settings} accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} tradeRowCount={state?.deltaTestnetTradeRowCount ?? null} fillSyncState={state?.deltaTestnetFillSyncState || null} fillCount={state?.deltaTestnetFillCount ?? null} walletSyncState={state?.deltaTestnetWalletTransactionSyncState || null} walletTransactionCount={state?.deltaTestnetWalletTransactionCount ?? null} /></>}
+    
+    
     {tab === 'testnet' && <Testnet settings={settings} health={health} currentOpenPositionCount={state?.deltaTestnetOpenPositionCount ?? null} accountDataProtected={accountDataProtected} />}
-    {tab === 'live' && <Panel title="Live Trading"><div className="liveLock">🔒 DIRECT DELTA EXECUTION LOCKED<br/><small>Direct production/live Delta orders are hard-locked. Only Delta Exchange Testnet execution is allowed.</small></div></Panel>}
+    
     {tab === 'analytics' && <Analytics trades={trades} accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} tradeRowCount={state?.deltaTestnetTradeRowCount ?? null} />}
     {tab === 'settings' && <Settings settings={settings} currentOpenPositions={state?.deltaTestnetOpenPositionCount ?? null} secret={secret} setSecret={v => { secretRef.current = v; setSecret(v); }} busy={busy} mutate={mutate} onUnlock={unlockSession} onLock={lockSession} authenticated={state?.accountDataProtected === false} />}
     <footer>Delta Exchange India · public market feed · direct execution is Testnet-only when enabled · live orders hard-locked</footer>
@@ -1068,15 +1069,6 @@ function OptionTable({
   })}{!rows.length ? <tr><td colSpan={columnCount}>{emptyMessage} No missing values are substituted with zero.</td></tr> : null}</tbody></table></div>;
 }
 
-function Positions({ rows = [], accountDataProtected = false }) {
-  if(accountDataProtected) return <Panel title="Delta Testnet Positions · Protected"><div className="lockedText">Private Delta Testnet position data is locked. Enter ENGINE_SECRET in Settings. Hidden data is not zero.</div></Panel>;
-  const list=Array.isArray(rows)?rows:[];
-  return <Panel title="Delta Testnet Positions"><div className="lockedText">Exchange-synced Delta Testnet position ledger. Only rows returned by the Testnet worker are displayed.</div>
-    <div className="tablewrap"><table><thead><tr><th>STATUS</th><th>COIN</th><th>STRATEGY</th><th>SIDE</th><th>QTY</th><th>ENTRY</th><th>MARK</th><th>UNREALIZED P&amp;L</th><th>REALIZED P&amp;L</th><th>SL</th><th>TP</th><th>ORIGIN</th></tr></thead><tbody>
-      {list.map((p,i)=><tr key={p.id||p.execution_id||p.symbol+':'+i}><td>{p.status||'UNKNOWN'}</td><td className="symbol">{p.symbol||'—'}</td><td>{p.strategy||'DELTA TESTNET'}</td><td className={p.side==='BUY'?'up':p.side==='SELL'?'down':'muted'}>{p.side||'—'}</td><td>{safeNum(p.qty)===null?'—':fmtQty(p.qty)}</td><td>{p.entry_price==null?'—':price(p.entry_price)}</td><td>{p.current_price==null?'—':price(p.current_price)}</td><td>{p.unrealized_pnl==null?'—':money(p.unrealized_pnl)}</td><td>{p.realized_pnl==null?'—':money(p.realized_pnl)}</td><td>{p.sl_price==null?'—':price(p.sl_price)}</td><td>{p.tp_price==null?'—':price(p.tp_price)}</td><td>{p.origin||'DELTA TESTNET'}</td></tr>)}
-      {!list.length?<tr><td colSpan={12}>No Delta Testnet position rows are available.</td></tr>:null}
-    </tbody></table></div></Panel>;
-}
 function HistoryEmptyState({ engine }) {
  return <div className="lockedText"><b>NO VERIFIED CLOSED TRADE RECORDS — {String(engine||'TRADE').toUpperCase()}</b><p>Data source: verified Delta Testnet close records returned by the Testnet worker.</p><p>Status: Waiting for a verified Delta Testnet close record.</p><p className="muted">No estimated or fabricated trades are shown when close history is unavailable.</p></div>;
 }
@@ -1194,58 +1186,6 @@ function PNL({
     </section>
     {!tradesComplete ? <div className="lockedText">Trade history is incomplete or exceeds the loaded history limit. Date-range totals remain provisional.</div> : null}
     {!closed.length && tradesComplete ? <div className="lockedText">No closed Delta Testnet position lifecycles exist in the selected date range.</div> : null}
-  </>;
-}
-function Rotation({ ledger = [], accountDataProtected = false, ledgerComplete = false, ledgerRowCount = null, fillSyncState = null, fillCount = null }) {
-  const [noticeDismissed, setNoticeDismissed] = useState(false);
-  if (accountDataProtected) return <Panel title="Profit Rotation V3 Ledger · Protected"><div className="lockedText">Rotation ledger rows and amounts are private. Enter ENGINE_SECRET in Settings to view them.</div></Panel>;
-  const nowDay = indiaDateKey(new Date());
-  const todayLedger = ledger.filter(row => indiaDateKey(row.created_at) === nowDay);
-  // TODO: When verified fills are available, correlate dd_trades to
-  // dd_rotation_ledger with a proper trade_id foreign key.
-  const summary = summarizeRotationLedger(todayLedger, ledgerComplete);
-  const { hasEvents, releasedComplete, retainedComplete, released, retained } = summary;
-  const emptyTodayMessage = ledgerRowCount != null && Number(ledgerRowCount) === 0
-    ? 'No rotation events recorded yet. Feature activates when a verified trade closes in profit.'
-    : 'No rotation events recorded today.';
-  const showDeliveryNotice = ledgerRowCount != null && Number(ledgerRowCount) === 0 && !noticeDismissed;
-  const releasedValue = !ledgerComplete
-    ? 'INCOMPLETE DATA'
-    : !hasEvents
-      ? '0.00'
-      : releasedComplete
-        ? money(released)
-        : 'INCOMPLETE DATA';
-  const retainedValue = !ledgerComplete
-    ? 'INCOMPLETE DATA'
-    : !hasEvents
-      ? '0.00'
-      : retainedComplete
-        ? money(retained)
-        : 'INCOMPLETE DATA';
-  return <>
-    {showDeliveryNotice ? <div className="rotationNotice" role="status">
-      <div><strong>⚠️ Profit Rotation needs a verified profitable close.</strong>
-        {fillSyncState?.last_error
-          ? ' Fill-history sync is degraded: ' + String(fillSyncState.last_error).slice(0, 180) + '.'
-          : fillSyncState?.last_success_at
-            ? ' Fill sync last succeeded at ' + new Date(fillSyncState.last_success_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' with ' + (safeNum(fillCount) ?? 'an unknown number of') + ' fill rows. No fill-matched, exchange-net-profitable close has produced a rotation event yet.'
-            : ' No successful fill-sync status is available yet. Apply the reviewed fill-ledger migration and verify the Testnet worker sync before expecting rotation rows.'}
-        <br/>Events are created only from fill-matched closes with positive exchange-reported net P&amp;L. The ledger records a 90% / 10% accounting split; it does not transfer funds.
-      </div>
-      <button type="button" className="rotationNoticeDismiss" onClick={() => setNoticeDismissed(true)} aria-label="Dismiss Profit Rotation status notice">Dismiss</button>
-    </div> : null}
-    <section className="cards">
-      <Card label="EVENTS TODAY" value={ledgerComplete ? todayLedger.length : 'INCOMPLETE DATA'} sub={!ledgerComplete ? 'full rotation-ledger row count is not confirmed' : !hasEvents ? emptyTodayMessage : 'recorded profit-rotation ledger rows'}/>
-      <Card label="RELEASED 90%" value={releasedValue} sub={!ledgerComplete ? 'full rotation ledger not loaded' : !hasEvents ? emptyTodayMessage : releasedComplete ? 'sum of recorded release values' : 'missing release amount in one or more rows'}/>
-      <Card label="ALLOCATED" value={releasedValue} sub={!ledgerComplete ? 'full rotation ledger not loaded' : !hasEvents ? 'No data yet' : releasedComplete ? 'matches the recorded released amount' : 'missing release amount in one or more rows'}/>
-      <Card label="RETAINED 10%" value={retainedValue} sub={!ledgerComplete ? 'full rotation ledger not loaded' : !hasEvents ? emptyTodayMessage : retainedComplete ? 'sum of recorded retained values' : 'missing retained amount in one or more rows'}/>
-    </section>
-    <Panel title="Profit Rotation V3 Ledger">{!ledgerComplete ? <div className="lockedText">Showing {ledger.length} of {ledgerRowCount ?? 'an unknown number of'} stored ledger rows. This table may be partial.</div> : null}<div className="tablewrap"><table><thead><tr><th>TIME</th><th>EXECUTION ID</th><th>PROFIT</th><th>RELEASED</th><th>RETAINED</th><th>ROTATION ID</th></tr></thead><tbody>{ledger.length ? ledger.map(row=><tr key={row.execution_id}>
-      <td>{row.created_at ? new Date(row.created_at).toLocaleString('en-IN') : '—'}</td>
-      <td className="mono">{row.execution_id || '—'}</td>
-      <td className="up">{money(row.profit)}</td><td>{money(row.released)}</td><td>{money(row.retained)}</td><td>{row.rotation_id || '—'}</td>
-    </tr>) : <tr><td colSpan={6} className="rotationEmpty">{ledgerComplete ? 'No rotation ledger rows recorded yet.' : 'No rows are currently loaded; the ledger may be partial.'}</td></tr>}</tbody></table></div></Panel>
   </>;
 }
 function Analytics({ trades = [], accountDataProtected = false, tradesComplete = false, tradeRowCount = null }) {

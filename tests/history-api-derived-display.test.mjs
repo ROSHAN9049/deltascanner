@@ -8,7 +8,11 @@ const api = await readFile(new URL('../api/engine/state.js', import.meta.url), '
 
 test('dashboard exposes one consolidated Trade History tab for all strategy records', () => {
   assert.match(source, /\['trade-history','Trade History'\]/);
-  assert.match(source, /tab === 'trade-history' && <UnifiedTradeHistory/);
+  assert.match(source, /tab === 'trade-history' && <>\s*<UnifiedTradeHistory/);
+  assert.match(source, /<PNL trades=\{trades\} settings=\{settings\}/);
+  assert.match(source, /tab === 'positions' && <DeltaTestnetPositions/);
+  assert.match(source, /<th>Order ID<\/th>/);
+  assert.doesNotMatch(source, /\['rotation','Profit Rotation'\]|\['live','Live Trading'\]|tab === 'pnl'/);
   assert.match(source, /futuresTrades=\{trades\}/);
   assert.match(source, /optionPositions=\{optionsTradePositions\}/);
   assert.match(source, /fillRows=\{fillRows\}/);
