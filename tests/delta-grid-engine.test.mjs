@@ -125,10 +125,13 @@ test('Testnet Grid chooses the nearest multi-rung TP that clears 1:1 after the h
     });
 
     assert.equal(result.ok, true, fixture.symbol + ' entry sizing');
-    const expectedTarget = Number((
-      Math.ceil((levels[fixture.expectedTargetIndex].price / liveProduct.tick_size) - 1e-10) *
-      liveProduct.tick_size
-    ).toPrecision(15));
+    const expectedTarget = targetCandidates.map(target => Number((
+      Math.ceil((target / liveProduct.tick_size) - 1e-10) * liveProduct.tick_size
+    ).toPrecision(15))).find(target => {
+      const reward = (target - entryPrice) * liveProduct.contract_value -
+        entryPrice * liveProduct.contract_value * 2 * (liveProduct.taker_commission_rate + 0.0002);
+      return reward + 1e-8 >= result.riskPerContract;
+    });
     assert.equal(result.targetPrice, expectedTarget);
     assert.ok(result.stopDistancePct >= 1.5);
     assert.ok(result.rewardRiskRatio >= 1);
