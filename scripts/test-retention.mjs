@@ -19,9 +19,9 @@ async function run(name, callback) {
 
 try {
   await run('IV history is permanently excluded from worker and cron retention', async () => {
-    assert.doesNotMatch(engineSource, /DELETE\\s+FROM\\s+public\\.dd_iv_history/i,
+    assert.doesNotMatch(engineSource, /DELETE\s+FROM\s+public\.dd_iv_history/i,
       'worker retention must never delete IV history');
-    assert.doesNotMatch(retentionMigration, /DELETE\\s+FROM\\s+public\\.dd_iv_history/i,
+    assert.doesNotMatch(retentionMigration, /DELETE\s+FROM\s+public\.dd_iv_history/i,
       'database cron must never delete IV history');
     assert.match(retentionMigration, /dd_iv_history/,
       'cron allowlist must continue explicitly protecting IV history');
@@ -138,7 +138,7 @@ try {
     assert.equal(logDeleteCalls.length, 2, '5005 engine log rows must be deleted in two bounded batches');
     assert.equal(optionCacheDeleteCalls.length, 2, '5003 option-cache rows must be deleted in two bounded batches');
     for (const call of deleteCalls) {
-      const expectedDays = /DELETE FROM public\\.dd_option_cache/i.test(call.sql) ? 3 : 7;
+      const expectedDays = /DELETE FROM public\.dd_option_cache/i.test(call.sql) ? 3 : 7;
       assert.deepEqual(call.params, [expectedDays, 5000]);
     }
     assert.ok(logDeleteCalls.every(call => /created_at < NOW\(\)/i.test(call.sql)));
