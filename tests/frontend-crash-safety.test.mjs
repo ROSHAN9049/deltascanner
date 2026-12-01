@@ -19,7 +19,7 @@ test('Dashboard gets executionCoverage and safely normalizes API collections', a
   assert.ok(source.includes('executionCoverage = null, routeContext = null, onInspect'));
   assert.ok(source.includes("const trades = Array.isArray(state?.deltaTestnetTrades) ? state.deltaTestnetTrades : [];"));
   assert.ok(source.includes("const positions = Array.isArray(state?.deltaTestnetPositions) ? state.deltaTestnetPositions : [];"));
-  assert.ok(source.includes('const signalRows = Array.isArray(state?.signalCache)'));
+  assert.ok(source.includes('const signalRows = (Array.isArray(state?.signalCache)'));
   assert.match(source, /const tabs = \[[\s\S]*?\['settings','Settings'\]\s*\];/);
   assert.equal((source.match(/^\s*\['[^']+','[^']+'\]/gm) || []).length, 7);
   assert.match(source, /tab === 'strategies' && <div className=\"strategySections\">/);
