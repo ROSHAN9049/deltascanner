@@ -184,7 +184,7 @@ test('a zero legacy OI field does not mask a positive Delta oi alias', () => {
   assert.equal(market.turnover_usd, 781640);
 });
 
-test('sub-day expiry contracts can be retained for cache diagnostics without changing execution DTE settings', () => {
+test('scanner excludes contracts below two full DTE even when caller requests zero days', () => {
   const rows = [{
     symbol: 'C-BTC-90000-301026',
     mark_price: 100,
@@ -205,14 +205,11 @@ test('sub-day expiry contracts can be retained for cache diagnostics without cha
     maxContracts: 10,
     maxMoneynessPct: 20
   });
-  assert.equal(selected.length, 1);
-  assert.ok(selected[0].dte > 0 && selected[0].dte < 1);
-  // The production execution rule remains a separate >=2 DTE analysis gate.
-  assert.ok(selected[0].dte < 2);
+  assert.equal(selected.length, 0);
 });
 
 
-test('sub-day expiry rows remain blocked by the configured two-day execution minimum', () => {
+test('sub-day expiry rows remain blocked by the hard two-full-DTE scanner floor', () => {
   const realNow = Date.now;
   Date.now = () => Date.UTC(2026, 10, 13, 6, 0, 0);
   try {

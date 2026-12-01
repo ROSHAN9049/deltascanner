@@ -3336,12 +3336,13 @@ export class DeltaEngine {
     const cfg = {
       buyMinDelta: settings.options_buy_min_delta,
       buyMaxDelta: settings.options_buy_max_delta,
-      sellMinDelta: settings.options_sell_min_delta,
-      sellMaxDelta: settings.options_sell_max_delta,
+      // SELL scanner band is fixed to the same 0.10–0.20 absolute Delta enforced by execution.
+      sellMinDelta: 0.10,
+      sellMaxDelta: 0.20,
       minOi: testnetOptionsTuning ? 5 : settings.options_min_oi,
       minVolume: settings.options_min_volume,
       maxSpreadPct: settings.options_max_spread_pct,
-      minDays: testnetOptionsTuning ? 1 : settings.options_min_days_to_expiry,
+      minDays: Math.max(2, testnetOptionsTuning ? 2 : (n(settings.options_min_days_to_expiry) || 2)),
       maxDays: settings.options_max_days_to_expiry,
       scoreMin: Math.max(80, n(settings.score_min || 80)),
       buyStopPct: settings.options_buy_stop_pct,
@@ -3400,7 +3401,7 @@ export class DeltaEngine {
       const sellCfg = {
         ...cfg,
         ...regimeDiagnostics,
-        minDays: regimeBased ? 1 : cfg.minDays,
+        minDays: regimeBased ? 2 : cfg.minDays,
         maxDays: regimeBased ? 3 : cfg.maxDays,
         regimeBased,
         marketRegime

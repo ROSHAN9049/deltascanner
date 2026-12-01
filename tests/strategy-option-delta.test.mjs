@@ -96,19 +96,29 @@ test('Delta option Greeks returned as numeric strings are parsed and pass the BU
   assert.equal(signal.stage, 'CONFIRMED');
 });
 
-test('Delta option Greeks returned as numeric strings are parsed and pass the SELL Delta band', () => {
+test('SELL scanner uses the same 0.10–0.20 Delta band as execution, regardless of wider settings', () => {
   const signal = analyseOption({
     ...baseTicker,
     symbol: 'P-BTC-76000-311226',
     contract_type: 'put_options',
     iv_rank: 60,
-    greeks: { delta: '0.28', gamma: '0.01', theta: '-0.02', vega: '0.12' }
+    greeks: { delta: '-0.15', gamma: '0.01', theta: '-0.02', vega: '0.12' }
   }, underlying, 'OPTIONS_SELL', {
     ...config,
     sellMinDelta: 0.20,
     sellMaxDelta: 0.35
   });
-  assert.equal(signal.delta, 0.28);
+  assert.equal(signal.delta, -0.15);
   assert.equal(signal.ready, true);
   assert.equal(signal.stage, 'CONFIRMED');
+
+  const tooFarOTM = analyseOption({
+    ...baseTicker,
+    symbol: 'P-BTC-76000-311226',
+    contract_type: 'put_options',
+    iv_rank: 60,
+    greeks: { delta: '-0.28', gamma: '0.01', theta: '-0.02', vega: '0.12' }
+  }, underlying, 'OPTIONS_SELL', { ...config, sellMinDelta: 0.20, sellMaxDelta: 0.35 });
+  assert.equal(tooFarOTM.ready, false);
+  assert.ok(tooFarOTM.blocked.includes('Delta outside target band'));
 });

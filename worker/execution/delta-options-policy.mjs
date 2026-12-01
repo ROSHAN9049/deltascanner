@@ -143,7 +143,9 @@ export function selectOptionContractsForScan({
   const limit = Math.max(2, Math.min(60, Math.floor(Number(maxContracts) || 24)));
   const requestedMinDte = minDays === undefined || minDays === null || minDays === ''
     ? 2 : Number(minDays);
-  const minDte = Number.isFinite(requestedMinDte) ? Math.max(0, requestedMinDte) : 2;
+  // Cache/scanner candidates are executable proposals, not sub-day diagnostics:
+  // caller settings can raise this floor but can never lower it below 2 full DTE.
+  const minDte = Number.isFinite(requestedMinDte) ? Math.max(2, requestedMinDte) : 2;
   const maxDte = Math.max(minDte, Number(maxDays) || 14);
   const moneynessLimit = Math.max(1, Number(maxMoneynessPct) || 20) / 100;
   if (!asset || !spot || !Array.isArray(rows)) return [];
@@ -152,10 +154,8 @@ export function selectOptionContractsForScan({
   for (const row of rows) {
     const symbol = String(row?.symbol || '').toUpperCase();
     const parsed = parseDeltaOptionSymbol(symbol, asset, now);
-    // Never retain an already expired contract, but allow positive sub-day
-    // DTE for cache visibility. The strategy layer still applies configured
-    // minDays before any candidate can become CONFIRMED or executable.
-    if (!parsed || parsed.dte <= 0 || parsed.dte < minDte || parsed.dte > maxDte) continue;
+    // The scanner must never propose a contract with less than two full DTE.
+    if (!parsed || parsed.dte < minDte || parsed.dte > maxDte) continue;
 
     const mark = finitePositive(row?.mark_price ?? row?.close);
     const bid = tickerBid(row);
