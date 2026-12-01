@@ -2831,13 +2831,13 @@ export class DeltaEngine {
     const runStartedAt = iso();
     this.retentionInFlightDays = requestedDays;
     this.retentionInFlight = this.performSignalRetention(requestedDays, reason);
-    let result = { success: false, effectiveDays: requestedDays, totalDeleted: 0, totalEngineLogsDeleted: 0: 0, totalOptionCacheDeleted: 0 };
+    let result = { success: false, effectiveDays: requestedDays, totalDeleted: 0, totalEngineLogsDeleted: 0, totalOptionCacheDeleted: 0 };
     let effectiveDays = requestedDays;
     try {
       result = await this.retentionInFlight;
       effectiveDays = result?.effectiveDays ?? requestedDays;
     } catch (error) {
-      result = { success: false, effectiveDays, totalDeleted: 0, totalEngineLogsDeleted: 0: 0, totalOptionCacheDeleted: 0 };
+      result = { success: false, effectiveDays, totalDeleted: 0, totalEngineLogsDeleted: 0, totalOptionCacheDeleted: 0 };
       await this.maintenanceLog('WARN', '[Retention] Task failed; worker continues: ' + safeMaintenanceError(error), { reason });
     } finally {
       this.retentionInFlight = null;
