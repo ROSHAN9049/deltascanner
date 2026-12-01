@@ -83,12 +83,14 @@ test('BUY exit logic enforces TP, SL and a 20% trail from peak after +30%', () =
   }).reason, 'TRAILING_STOP_20_PERCENT_FROM_PEAK');
 });
 
-test('SELL exit logic enforces 50% decay, 2x premium stop and 0.5 DTE exit', () => {
-  assert.equal(evaluateOptionsExit({ strategy: 'OPTIONS_SELL', entryPremium: 100, currentPremium: 50 }).reason,
+test('SELL exit logic applies TP, SL and time exit to the complete spread debit/credit', () => {
+  // Example spread: collect 40 net credit; closing debit at 20 is 50% decay.
+  assert.equal(evaluateOptionsExit({ strategy: 'OPTIONS_SELL', entryPremium: 40, currentPremium: 20 }).reason,
     'TAKE_PROFIT_50_PERCENT_DECAY');
-  assert.equal(evaluateOptionsExit({ strategy: 'OPTIONS_SELL', entryPremium: 100, currentPremium: 200 }).reason,
+  // The hard stop is 2x the net spread credit, not 2x the short-leg premium.
+  assert.equal(evaluateOptionsExit({ strategy: 'OPTIONS_SELL', entryPremium: 40, currentPremium: 80 }).reason,
     'STOP_LOSS_2X_PREMIUM');
-  assert.equal(evaluateOptionsExit({ strategy: 'OPTIONS_SELL', entryPremium: 100, currentPremium: 80, dte: 0.5 }).reason,
+  assert.equal(evaluateOptionsExit({ strategy: 'OPTIONS_SELL', entryPremium: 40, currentPremium: 32, dte: 0.5 }).reason,
     'TIME_EXIT_DTE_0_5_DAYS');
 });
 
@@ -135,12 +137,12 @@ test('BUY trail follows 20% below premium peak after activation', () => {
 
 test('SELL trail persists premium trough and exits on a 15% rebound after 30% decay', () => {
   const armed = evaluateOptionsExit({
-    strategy: 'OPTIONS_SELL', entryPremium: 100, currentPremium: 65, troughPremium: 65
+    strategy: 'OPTIONS_SELL', entryPremium: 40, currentPremium: 26, troughPremium: 26
   });
   assert.equal(armed.exit, false);
-  assert.equal(armed.trailingStopPremium, 74.75);
+  assert.equal(armed.trailingStopPremium, 29.9);
   const exit = evaluateOptionsExit({
-    strategy: 'OPTIONS_SELL', entryPremium: 100, currentPremium: 75, troughPremium: 65
+    strategy: 'OPTIONS_SELL', entryPremium: 40, currentPremium: 30, troughPremium: 26
   });
   assert.equal(exit.exit, true);
   assert.equal(exit.reason, 'TRAILING_STOP_15_PERCENT_FROM_TROUGH');

@@ -2014,17 +2014,48 @@ export function createDeltaOptionsExecution({
         const ask = positive(ticker?.quotes?.best_ask ?? ticker?.best_ask ?? ticker?.ask);
         if (!bid || !ask || ask < bid) throw new Error('Options exit bid/ask is unavailable');
         const isBuy = normalizeOptionsExitStatus(position.strategy) === 'OPTIONS_BUY';
-        const currentPremium = isBuy ? bid : ask;
+        let entryPremiumForExit = Number(position.entry_premium);
+        let currentPremium = bid;
+        if (!isBuy) {
+          // A credit spread is valued as one position: short buyback ask minus
+          // protective hedge resale bid. Never trigger SELL exits from the short leg alone.
+          if (!clean(position.hedge_symbol) || !(Number(position.hedge_entry_premium) > 0)) {
+            throw new Error('Options SELL spread is missing its verified protective hedge entry; spread valuation blocked');
+          }
+          const hedgeResponse = await request('GET', '/v2/tickers/' + encodeURIComponent(position.hedge_symbol));
+          const hedgeTicker = Array.isArray(hedgeResponse?.result)
+            ? hedgeResponse.result.find(row => clean(row?.symbol).toUpperCase() === clean(position.hedge_symbol).toUpperCase())
+            : hedgeResponse?.result ?? hedgeResponse;
+          if (!hedgeTicker || clean(hedgeTicker.symbol).toUpperCase() !== clean(position.hedge_symbol).toUpperCase()) {
+            throw new Error('Options SELL protective hedge quote did not match the open contract');
+          }
+          const hedgeBid = positive(hedgeTicker?.quotes?.best_bid ?? hedgeTicker?.best_bid ?? hedgeTicker?.bid);
+          const hedgeAsk = positive(hedgeTicker?.quotes?.best_ask ?? hedgeTicker?.best_ask ?? hedgeTicker?.ask);
+          if (!hedgeBid || !hedgeAsk || hedgeAsk < hedgeBid) {
+            throw new Error('Options SELL protective hedge bid/ask is unavailable');
+          }
+          entryPremiumForExit -= Number(position.hedge_entry_premium);
+          currentPremium = ask - hedgeBid;
+          if (!(entryPremiumForExit > 0) || !(currentPremium > 0)) {
+            throw new Error('Options SELL net credit/debit is invalid; spread exit valuation blocked');
+          }
+        }
         const dte = (Number(position.expiry_ms) - now()) / 86_400_000;
         const positionRaw = parseDetails(position.raw);
-        const previousTrough = number(positionRaw.premiumTrough) ?? number(position.entry_premium);
+        const storedTrough = number(positionRaw.premiumTrough);
+        // Ignore legacy short-leg troughs recorded before spread-level valuation.
+        const previousTrough = !isBuy && positionRaw.premiumTroughBasis !== 'NET_SPREAD_DEBIT'
+          ? entryPremiumForExit
+          : storedTrough ?? entryPremiumForExit;
         const decision = evaluateOptionsExit({
-          strategy: position.strategy, entryPremium: position.entry_premium,
+          strategy: position.strategy, entryPremium: entryPremiumForExit,
           currentPremium, peakPremium: position.peak_premium,
           troughPremium: previousTrough, dte,
           openedAt: position.opened_at, now: now()
         });
-        const nextPeak = Math.max(Number(position.peak_premium) || 0, currentPremium);
+        const nextPeak = isBuy
+          ? Math.max(Number(position.peak_premium) || 0, currentPremium)
+          : Number(position.peak_premium) || entryPremiumForExit;
         const nextTrough = Math.min(previousTrough ?? currentPremium, currentPremium);
         await database.update('dd_option_positions', 'position_key=eq.' + encodeURIComponent(position.position_key) + '&status=eq.OPEN', {
           current_premium: currentPremium,
@@ -2034,6 +2065,7 @@ export function createDeltaOptionsExecution({
             ...positionRaw,
             premiumPeak: nextPeak,
             premiumTrough: nextTrough,
+            premiumTroughBasis: isBuy ? 'LONG_OPTION_PREMIUM' : 'NET_SPREAD_DEBIT',
             trailingStopPremium: decision.trailingStopPremium ?? null,
             trailingStopArmed: decision.trailingStopArmed === true
           },

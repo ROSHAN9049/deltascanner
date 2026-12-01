@@ -354,7 +354,8 @@ export function analyseOption(ticker, underlying, strategy, cfg = {}) {
   const volumeUsd = optionalNumber(marketMetrics.turnover_usd);
   const greeks = optionGreeks(ticker);
   const delta = Math.abs(greeks.delta ?? 0);
-  const minDte = Math.max(0.5, n(cfg.minDays) || 2);
+  // Never allow strategy settings or Demo tuning to propose a contract with less than two full days to expiry.
+  const minDte = Math.max(2, n(cfg.minDays) || 2);
   const maxDte = Math.max(minDte, n(cfg.maxDays) || 14);
   const minOi = Math.max(0, n(cfg.minOi) || 50);
   const minVol = Math.max(0, n(cfg.minVolume) || 1);
@@ -362,8 +363,8 @@ export function analyseOption(ticker, underlying, strategy, cfg = {}) {
   const isBuy = strategy === 'OPTIONS_BUY';
   const underlyingBuy = String(underlying?.side || '').toUpperCase() === 'BUY';
   const targetType = isBuy ? (underlyingBuy ? 'CALL' : 'PUT') : (underlyingBuy ? 'PUT' : 'CALL');
-  const deltaMin = n(isBuy ? cfg.buyMinDelta : cfg.sellMinDelta) || (isBuy ? 0.45 : 0.20);
-  const deltaMax = n(isBuy ? cfg.buyMaxDelta : cfg.sellMaxDelta) || (isBuy ? 0.65 : 0.35);
+  const deltaMin = isBuy ? (n(cfg.buyMinDelta) || 0.45) : 0.10;
+  const deltaMax = isBuy ? (n(cfg.buyMaxDelta) || 0.65) : 0.20;
   const underlyingScoreMin = n(cfg.scoreMin || 70);
   // The scanner's raw score is intentionally retained for diagnostics only.
   // Entry qualification must use the normalized score that controls the
