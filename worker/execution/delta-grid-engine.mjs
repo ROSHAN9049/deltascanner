@@ -1650,7 +1650,7 @@ export async function manageDeltaTestnetGrid({
     return { state, safety };
   }
   const adjusted = sizeDeltaGridEntry({
-    candidate: { ...candidate, entryPrice: mark },
+    candidate,
     settings: { ...settings, grid_max_positions: 1 },
     account,
     product,

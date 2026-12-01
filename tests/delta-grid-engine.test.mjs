@@ -37,10 +37,10 @@ test('Grid trailing breakout requires two consecutive 1m closes beyond 1.5x ATR'
   const candles = Array.from({ length: 15 }, (_, i) => ({
     high: 100.5, low: 99.5, close: 100
   }));
-  candles.push({ high: 103.1, low: 102.5, close: 103 });
-  assert.equal(getTrailingGridBreakoutDirection(103, { lowerPrice: 95, upperPrice: 102 }, candles), null);
-  candles.push({ high: 103.2, low: 102.6, close: 103.1 });
-  assert.equal(getTrailingGridBreakoutDirection(103.1, { lowerPrice: 95, upperPrice: 102 }, candles), 'UP');
+  candles.push({ high: 105.6, low: 105.1, close: 105.5 });
+  assert.equal(getTrailingGridBreakoutDirection(105.5, { lowerPrice: 95, upperPrice: 102 }, candles), null);
+  candles.push({ high: 105.8, low: 105.2, close: 105.6 });
+  assert.equal(getTrailingGridBreakoutDirection(105.6, { lowerPrice: 95, upperPrice: 102 }, candles), 'UP');
 });
 
 test('Trailing Grid shift recentres the same bounded range on the breakout price', () => {
