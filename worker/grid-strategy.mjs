@@ -27,16 +27,26 @@ export function buildGridLevels(lowerPrice, upperPrice, levelCount) {
   const lower = n(lowerPrice), upper = n(upperPrice), count = Math.round(n(levelCount));
   if (!(lower > 0) || !(upper > lower)) return [];
   if (count < 8 || count > 12) return [];
-  const stepPct = Math.pow(upper / lower, 1 / (count - 1)) - 1;
-  if (!(Number.isFinite(stepPct) && stepPct > 0)) return [];
-  const levels = Array.from({ length: count }, (_, index) => ({
-    index,
-    price: Number((lower * Math.pow(1 + stepPct, index)).toPrecision(12)),
-    entryEnabled: index < count - 1,
-    targetIndex: index < count - 1 ? index + 1 : null
-  }));
-  // Avoid accumulated floating-point drift at the final boundary.
+  // Asymmetric neutral grid: fewer, wider BUY rungs below centre and
+  // more, tighter SELL rungs above it.
+  const center = Math.sqrt(lower * upper);
+  const intervals = count - 1;
+  const lowerIntervals = Math.max(2, Math.min(intervals - 2, Math.floor(intervals * 0.4)));
+  const upperIntervals = intervals - lowerIntervals;
+  const levels = [];
+  for (let index = 0; index <= lowerIntervals; index += 1) {
+    const t = index / lowerIntervals;
+    levels.push({ index, price: Number((lower + (center - lower) * t).toPrecision(12)),
+      entryEnabled: true, targetIndex: index + 1 });
+  }
+  for (let index = 1; index <= upperIntervals; index += 1) {
+    const t = index / upperIntervals;
+    levels.push({ index: lowerIntervals + index,
+      price: Number((center + (upper - center) * t).toPrecision(12)),
+      entryEnabled: true, targetIndex: lowerIntervals + index - 1 });
+  }
   levels[count - 1].price = Number(upper.toPrecision(12));
+  levels[count - 1].targetIndex = count - 2;
   return levels;
 }
 
@@ -138,7 +148,8 @@ function openRisk(state) {
 function estimateUnrealized(state, price, contractValue, makerFeeRate, slippageRate) {
   return (state.positions || []).reduce((sum, position) => {
     const qty = n(position.qty), entry = n(position.entryPrice);
-    const gross = (price - entry) * qty * contractValue;
+    const gross = (String(position.side || 'BUY').toUpperCase() === 'SELL'
+    ? entry - price : price - entry) * qty * contractValue;
     const costs = (entry + price) * qty * contractValue * (makerFeeRate + slippageRate);
     return sum + gross - costs;
   }, 0);
@@ -148,7 +159,8 @@ function closePosition(state, position, exitPrice, reason, {
   contractValue, makerFeeRate, slippageRate, at, symbol
 }) {
   const qty = n(position.qty), entryPrice = n(position.entryPrice);
-  const grossPnl = (exitPrice - entryPrice) * qty * contractValue;
+  const grossPnl = (String(position.side || 'BUY').toUpperCase() === 'SELL'
+    ? entryPrice - exitPrice : exitPrice - entryPrice) * qty * contractValue;
   const feesAndSlippage = (entryPrice + exitPrice) * qty * contractValue * (makerFeeRate + slippageRate);
   const netPnl = grossPnl - feesAndSlippage;
   const trade = {
@@ -293,13 +305,16 @@ export function evaluateGridTick({
   if (!state.pausedReason) {
     const remaining = [];
     for (const position of state.positions) {
-      if (n(position.stopPrice) > 0 && currentPrice <= n(position.stopPrice)) {
-        // Use the observed mark when a stop is crossed so the simulated exit
-        // does not overstate the stop fill if the market gaps through it.
+      const short = String(position.side || 'BUY').toUpperCase() === 'SELL';
+      const stopHit = n(position.stopPrice) > 0 &&
+        (short ? currentPrice >= n(position.stopPrice) : currentPrice <= n(position.stopPrice));
+      const targetHit = n(position.targetPrice) > 0 &&
+        (short ? currentPrice <= n(position.targetPrice) : currentPrice >= n(position.targetPrice));
+      if (stopHit) {
         const trade = closePosition(state, position, currentPrice, 'GRID_STOP', costArgs);
         exited.push(trade);
         protectiveStopHit = true;
-      } else if (currentPrice >= n(position.targetPrice)) {
+      } else if (targetHit) {
         const trade = closePosition(state, position, n(position.targetPrice), 'NEXT_GRID_LEVEL', costArgs);
         exited.push(trade);
       } else remaining.push(position);
@@ -348,53 +363,47 @@ export function evaluateGridTick({
 
   if (canEnter) {
     const levels = cfg.levels;
-    const occupied = new Set(state.positions.map(position => n(position.levelIndex)));
+    const occupied = new Set(state.positions.map(position =>
+      String(position.side || 'BUY').toUpperCase() + ':' + n(position.levelIndex)
+    ));
     const maxLev = Math.max(1, n(maxLeverage) || 3);
     const capitalForRisk = n(state.dayStartEquity) > 0 ? n(state.dayStartEquity) : capital;
     const desiredPct = Math.min(cfg.riskPerTradePct, cfg.dailyLossPct / cfg.maxPositions);
     let riskBudget = capitalForRisk * desiredPct / 100;
     if (cfg.reduceAfterLosses && n(state.consecutiveLosses) >= 2) riskBudget *= 0.5;
     const dailyRiskLimit = Math.max(0, capitalForRisk * cfg.dailyLossPct / 100);
-    const entryLevels = levels.filter(level => level.entryEnabled).sort((a, b) => b.index - a.index);
-    for (const level of entryLevels) {
+    for (const level of levels) {
       if (state.positions.length >= cfg.maxPositions) break;
-      if (!(previousPrice > level.price && currentPrice <= level.price)) continue;
-      if (occupied.has(level.index)) continue;
-      // In one-position Tradetron mode, protect each non-bottom rung at the
-      // immediately lower rung. The bottom rung retains the global range-break
-      // stop because no lower grid level exists.
-      const globalStopPrice = cfg.lowerPrice * (1 - cfg.breakoutExitPct / 100);
-      const stopPrice = level.index > 0
-        ? Math.max(Number.EPSILON, levels[level.index - 1].price - cfg.atrBufferPrice)
-        : globalStopPrice;
-      const targetCandidates = levels
-        .slice(level.index + 1)
-        .map(targetLevel => targetLevel.price)
-        .filter(targetPrice => Number.isFinite(targetPrice) && targetPrice > level.price);
-      const stopDistance = level.price - stopPrice;
-      // Keep the normal next-rung target when it clears the stop distance.
-      // Otherwise select the nearest higher rung that restores at least 1:1
-      // gross reward/risk. The live executor rechecks this after its hard SL
-      // floor, tick rounding, fees, and slippage before submitting any order.
-      const targetPrice = targetCandidates.find(candidateTarget =>
-        candidateTarget - level.price + 1e-8 >= stopDistance
-      );
-      const rewardDistance = n(targetPrice) - level.price;
-      if (!(stopDistance > 0 && targetPrice > level.price && rewardDistance + 1e-8 >= stopDistance)) {
-        pushEvent(state, {
-          type: 'BLOCK', reason: 'GRID_RISK_REWARD_BELOW_MINIMUM',
-          levelIndex: level.index, price: level.price
-        }, at);
+      const side = previousPrice > level.price && currentPrice <= level.price ? 'BUY'
+        : previousPrice < level.price && currentPrice >= level.price ? 'SELL' : null;
+      if (!side || occupied.has(side + ':' + level.index)) continue;
+      const stopLevel = side === 'BUY' ? levels[level.index - 1] : levels[level.index + 1];
+      const stopPrice = stopLevel
+        ? (side === 'BUY' ? stopLevel.price - cfg.atrBufferPrice : stopLevel.price + cfg.atrBufferPrice)
+        : (side === 'BUY' ? cfg.lowerPrice * 0.988 : cfg.upperPrice * 1.012);
+      const targetCandidates = side === 'BUY'
+        ? levels.slice(level.index + 1).map(row => row.price).filter(value => value > level.price)
+        : levels.slice(0, level.index).map(row => row.price).filter(value => value < level.price).reverse();
+      const stopDistance = side === 'BUY' ? level.price - stopPrice : stopPrice - level.price;
+      const targetPrice = targetCandidates.find(candidateTarget => {
+        const reward = side === 'BUY' ? candidateTarget - level.price : level.price - candidateTarget;
+        return reward + 1e-8 >= stopDistance;
+      });
+      const rewardDistance = side === 'BUY' ? n(targetPrice) - level.price : level.price - n(targetPrice);
+      if (!(stopDistance > 0 && targetPrice > 0 && rewardDistance + 1e-8 >= stopDistance)) {
+        pushEvent(state, { type: 'BLOCK', reason: 'GRID_RISK_REWARD_BELOW_MINIMUM',
+          side, levelIndex: level.index, price: level.price }, at);
         continue;
       }
-      const riskPerContract = Math.max(0, stopDistance * cv) +
+      const riskPerContract = stopDistance * cv +
         level.price * cv * 2 * (feeRate + slipRate);
       if (!(riskPerContract > 0)) continue;
       const remainingRisk = dailyRiskLimit - Math.max(0, -n(state.dayPnl)) - openRisk(state);
       const slotCount = Math.max(1, cfg.maxPositions - state.positions.length);
       const budget = Math.min(riskBudget, Math.max(0, remainingRisk) / slotCount);
       if (budget < riskPerContract) {
-        pushEvent(state, { type: 'BLOCK', reason: 'RISK_BUDGET_BELOW_MINIMUM', levelIndex: level.index, price: level.price }, at);
+        pushEvent(state, { type: 'BLOCK', reason: 'RISK_BUDGET_BELOW_MINIMUM',
+          side, levelIndex: level.index, price: level.price }, at);
         continue;
       }
       let qty = Math.floor(budget / riskPerContract);
@@ -403,33 +412,26 @@ export function evaluateGridTick({
       const marginCapQty = Math.floor((availableMargin * maxLev) / Math.max(1e-12, level.price * cv));
       qty = Math.max(0, Math.min(qty, notionalCapQty, marginCapQty));
       if (qty < 1) {
-        pushEvent(state, { type: 'BLOCK', reason: 'MINIMUM_CONTRACT_SIZE', levelIndex: level.index, price: level.price }, at);
+        pushEvent(state, { type: 'BLOCK', reason: 'MINIMUM_CONTRACT_SIZE',
+          side, levelIndex: level.index, price: level.price }, at);
         continue;
       }
       const positionRisk = qty * riskPerContract;
       if (openRisk(state) + positionRisk > dailyRiskLimit + 1e-8) continue;
       const position = {
-        id: 'GRID-' + cfg.symbol + '-' + level.index + '-' + timestamp,
-        symbol: cfg.symbol,
-        levelIndex: level.index,
-        entryPrice: level.price,
-        targetPrice,
-        targetCandidates,
-        stopPrice,
-        atrBufferedStop: cfg.atrBufferPrice > 0,
-        qty,
-        riskUsd: positionRisk,
-        openedAt: at
+        id: 'GRID-' + cfg.symbol + '-' + side + '-' + level.index + '-' + timestamp,
+        symbol: cfg.symbol, side, levelIndex: level.index,
+        entryPrice: level.price, targetPrice, targetCandidates, stopPrice,
+        atrBufferedStop: cfg.atrBufferPrice > 0, qty,
+        riskUsd: positionRisk, openedAt: at
       };
       state.positions.push(position);
-      occupied.add(level.index);
+      occupied.add(side + ':' + level.index);
       entered.push(position);
-      pushEvent(state, {
-        type: 'ENTRY', symbol: cfg.symbol, levelIndex: level.index, price: level.price,
-        targetPrice: position.targetPrice,
-        targetLevelIndex: levels.findIndex(targetLevel => targetLevel.price === position.targetPrice),
-        qty, riskUsd: positionRisk, orderPreference: 'LIMIT'
-      }, at);
+      pushEvent(state, { type: 'ENTRY', symbol: cfg.symbol, side, levelIndex: level.index,
+        price: level.price, targetPrice: position.targetPrice,
+        targetLevelIndex: levels.findIndex(row => row.price === position.targetPrice),
+        qty, riskUsd: positionRisk, orderPreference: 'LIMIT' }, at);
     }
   }
 

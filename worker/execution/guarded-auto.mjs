@@ -7,6 +7,11 @@ export const GUARDED_AUTO_ORDER_TYPES = Object.freeze({
   SCALPING: 'IOC_LIMIT_WITH_ATTACHED_BRACKET'
 });
 
+export function normalizeEmergencyStopStrategy(value) {
+  const strategy = upper(value);
+  return ['GRID', 'SCALPING', 'MOMENTUM'].includes(strategy) ? strategy : 'UNKNOWN';
+}
+
 export function resolveExchangeMinimumOrderSize(product) {
   const raw = product?.minimum_order_size ?? product?.min_order_size ?? product?.product_specs?.minimum_order_size;
   const minimum = raw === undefined || raw === null || raw === '' ? null : Number(raw);
@@ -210,7 +215,7 @@ export function createGuardedAuto({
           closeReason: 'TIMEOUT',
           expectedSide: position.side,
           expectedProductId: position.product_id,
-          strategy: upper(position.strategy) === 'SCALPING' ? 'SCALPING' : 'MOMENTUM'
+          strategy: normalizeEmergencyStopStrategy(position.strategy)
         });
         if (result?.id) results.closeOrderIds.push(String(result.id));
       } catch (error) {
