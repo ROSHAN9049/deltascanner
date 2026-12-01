@@ -624,6 +624,7 @@ export async function executeTrailingGridShift({
     if (residualExposure.some(position => !openRowsBySymbol.get(text(position.symbol).toUpperCase()))) {
       throw new Error('Unowned exposure appeared during trailing shift; no positions were modified');
     }
+    const closeSymbols = [];
     const oldConfigMap = settings.grid_symbol_configs && typeof settings.grid_symbol_configs === 'object'
       ? settings.grid_symbol_configs : {};
     const nextConfigMap = { ...oldConfigMap };
@@ -679,12 +680,12 @@ export async function executeTrailingGridShift({
     await database.update('dd_settings', 'id=eq.1', update);
     await database.log('INFO',
       'Shifted Grid ' + direction + ' at price ' + mark +
-      '; exchange market exits verified flat; realized P&L pending Delta trade-ledger reconciliation',
+      '; existing positions and exchange-side SL/TP brackets retained; P&L pending Delta trade-ledger reconciliation',
       {
         symbol: normalizedSymbol, direction, markPrice: mark,
         previousRange: { lowerPrice: numberOrNull(currentConfig.lowerPrice), upperPrice: numberOrNull(currentConfig.upperPrice) },
         nextRange: { lowerPrice: shift.lowerPrice, upperPrice: shift.upperPrice },
-        closedGridSymbols: closeSymbols, cancelledGridEntryCount: pendingGridEntries.length,
+        retainedBracketedPositionCount: residualExposure.length, cancelledGridEntryCount: pendingGridEntries.length,
         shiftCountInLastHour: nextShiftTimestamps.length, realizedPnlVerified: false, orderRoutingAttempted: true
       }
     ).catch(() => {});
