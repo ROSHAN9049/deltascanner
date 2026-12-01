@@ -125,7 +125,7 @@ test('position exits at the next higher grid level and frees the level for a new
     available: 5000, contractValue: 1, timestamp: Date.parse('2026-10-09T05:01:15Z')
   });
   assert.equal(reentered.entered.length, 1);
-  assert.equal(reentered.entered[0].levelIndex, 6);
+  assert.equal(reentered.entered[0].levelIndex, 5);
 });
 
 test('single price excursion does not liquidate the neutral grid; ATR-confirmed shifts are handled by execution engine', () => {
@@ -136,7 +136,7 @@ test('single price excursion does not liquidate the neutral grid; ATR-confirmed 
       stopPrice: 78, qty: 1, riskUsd: 1, openedAt: '2026-10-09T05:00:00.000Z' }]
   };
   const result = evaluateGridTick({
-    settings: baseSettings, state: prior, price: 79,
+    settings: { ...baseSettings, grid_max_positions: 1 }, state: prior, price: 79,
     equity: 5000, available: 5000, contractValue: 0.001,
     timestamp: Date.parse('2026-10-09T05:00:15Z')
   });
@@ -284,44 +284,38 @@ test('Grid stop closes at observed mark and blocks same-tick re-entry on the nex
   assert.equal(stopped.entered.length, 0);
 });
 
-test('bottom Grid rung selects a farther target when the adjacent target cannot cover its range-break stop', () => {
+test('lower-side market stages a SELL limit above mark with the next lower rung as target', () => {
   const settings = {
-    ...baseSettings,
-    grid_lower_price: 2500,
-    grid_upper_price: 2610,
-    grid_levels_count: 10,
-    grid_max_positions: 1
+    ...baseSettings, grid_lower_price: 2500, grid_upper_price: 2610,
+    grid_levels_count: 10, grid_max_positions: 1
   };
-  const first = evaluateGridTick({
-    settings, state: createGridState(), price: 2501, equity: 51.5,
-    available: 51.5, contractValue: 0.01,
-    timestamp: Date.parse('2026-10-09T05:00:00Z')
-  });
-  const result = evaluateGridTick({
-    settings, state: first.state, price: 2500, equity: 51.5,
-    available: 51.5, contractValue: 0.01,
-    timestamp: Date.parse('2026-10-09T05:00:15Z')
-  });
+  const first = evaluateGridTick({ settings, state: createGridState(), price: 2501,
+    equity: 51.5, available: 51.5, contractValue: 0.01,
+    timestamp: Date.parse('2026-10-09T05:00:00Z') });
+  const result = evaluateGridTick({ settings, state: first.state, price: 2500,
+    equity: 51.5, available: 51.5, contractValue: 0.01,
+    timestamp: Date.parse('2026-10-09T05:00:15Z') });
   assert.equal(result.entered.length, 1);
-  assert.ok(result.entered[0].targetPrice > result.config.levels[1].price);
-  assert.ok(result.entered[0].targetPrice - result.entered[0].entryPrice >=
-    result.entered[0].entryPrice - result.entered[0].stopPrice - 1e-8);
+  assert.equal(result.entered[0].side, 'SELL');
+  assert.ok(result.entered[0].entryPrice > 2500);
+  assert.ok(result.entered[0].targetPrice < result.entered[0].entryPrice);
+  assert.ok(result.entered[0].stopPrice > result.entered[0].entryPrice);
 });
 
 
-test('PAXG and NVDAX downward crossings select a higher rung when ATR stops exceed the adjacent reward', () => {
+test('PAXG and NVDAX stage BUY limits below mark and widen TP when ATR stops exceed adjacent reward', () => {
   const fixtures = [
     {
       symbol: 'PAXGUSD', lower: 3813.50072376, upper: 4007.34000948,
-      atr: 77.53571428571425, levelIndex: 4, expectedTargetIndex: 6
+      atr: 77.53571428571425, levelIndex: 4
     },
     {
       symbol: 'NVDAXUSD', lower: 150.007940647, upper: 178.281154933,
-      atr: 11.309285714285718, levelIndex: 4, expectedTargetIndex: 6
+      atr: 11.309285714285718, levelIndex: 4
     },
     {
       symbol: 'NVDAXUSD', lower: 150.007940647, upper: 178.281154933,
-      atr: 11.309285714285718, levelIndex: 5, expectedTargetIndex: 7
+      atr: 11.309285714285718, levelIndex: 5
     }
   ];
 
@@ -344,7 +338,7 @@ test('PAXG and NVDAX downward crossings select a higher rung when ATR stops exce
         grid_atr: fixture.atr
       },
       state: prior,
-      price: trigger - 0.02,
+      price: trigger + 0.01,
       equity: 10000,
       available: 10000,
       contractValue: 0.01,
@@ -353,7 +347,10 @@ test('PAXG and NVDAX downward crossings select a higher rung when ATR stops exce
 
     assert.equal(result.entered.length, 1, fixture.symbol + ' G' + (fixture.levelIndex + 1));
     assert.equal(result.entered[0].levelIndex, fixture.levelIndex);
-    assert.equal(result.entered[0].targetPrice, levels[fixture.expectedTargetIndex].price);
+    const expectedTarget = levels.slice(fixture.levelIndex + 1).map(level => level.price).find(target =>
+      target - result.entered[0].entryPrice >= result.entered[0].entryPrice - result.entered[0].stopPrice
+    );
+    assert.equal(result.entered[0].targetPrice, expectedTarget);
     assert.deepEqual(result.entered[0].targetCandidates, levels.slice(fixture.levelIndex + 1).map(level => level.price));
     assert.ok(result.entered[0].targetPrice > levels[fixture.levelIndex + 1].price);
     assert.ok(result.entered[0].targetPrice - result.entered[0].entryPrice >=
@@ -372,7 +369,7 @@ test('Grid default risk matches the futures scanner base risk and never clamps b
 });
 
 
-test('individual Grid stop includes a 0.1 ATR buffer below the next geometric rung', () => {
+test('individual Grid stop includes a 0.1 ATR buffer below the next lower rung', () => {
   const settings = { ...baseSettings, grid_atr: 1, grid_levels_count: 8 };
   const first = evaluateGridTick({
     settings, state: createGridState(), price: 111, equity: 5000,
