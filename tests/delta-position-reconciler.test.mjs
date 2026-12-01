@@ -338,7 +338,7 @@ test('worker wires reconciler after private API validation and stops it during s
 test('external-closure schema and dashboard queries preserve the audit marker', async () => {
   const migration = await readFile(new URL('../db/migrations/20261026120000_delta_position_external_close.sql', import.meta.url), 'utf8');
   const api = await readFile(new URL('../api/engine/state.js', import.meta.url), 'utf8');
-  const ui = await readFile(new URL('../src/main.jsx', import.meta.url), 'utf8');
+  const ui = await readFile(new URL('../src/UnifiedTradeHistory.jsx', import.meta.url), 'utf8');
   assert.match(migration, /status IN \('OPEN', 'CLOSED', 'CLOSED_EXTERNALLY'\)/);
   assert.match(migration, /ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ/i);
   assert.match(api, /status=in\.\(CLOSED,CLOSED_EXTERNALLY\)/);

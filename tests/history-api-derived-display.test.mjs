@@ -3,27 +3,30 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('../src/main.jsx', import.meta.url), 'utf8');
-const start = source.indexOf('function TradeHistory({');
-const end = source.indexOf('\nfunction PNL(', start);
-assert.notEqual(start, -1);
-assert.notEqual(end, -1);
-const history = source.slice(start, end);
+const history = await readFile(new URL('../src/UnifiedTradeHistory.jsx', import.meta.url), 'utf8');
+const api = await readFile(new URL('../api/engine/state.js', import.meta.url), 'utf8');
 
-test('history tabs use Delta Testnet trades and have no Tradetron or mirror API props', () => {
-  assert.match(source, /tab === 'momentum-history' && <TradeHistory trades=\{trades\.filter\(t => t\.strategy === 'MOMENTUM'\)\} title="Momentum History"/);
-  assert.match(source, /tab === 'scalp-history' && <TradeHistory trades=\{trades\.filter\(t => t\.strategy === 'SCALPING'\)\} title="Scalping History"/);
-  assert.match(source, /tab === 'trade-history' && <TradeHistory trades=\{trades\} title="Trade History · Delta Testnet Ledger"/);
+test('dashboard exposes one consolidated Trade History tab for all strategy records', () => {
+  assert.match(source, /\['trade-history','Trade History'\]/);
+  assert.match(source, /tab === 'trade-history' && <UnifiedTradeHistory/);
+  assert.match(source, /futuresTrades=\{trades\}/);
+  assert.match(source, /optionPositions=\{optionsTradePositions\}/);
+  assert.match(source, /fillRows=\{fillRows\}/);
+  assert.doesNotMatch(source, /momentum-history|scalp-history|options-trade-history|Mom History|Scalp History|Options Trade History/);
   assert.doesNotMatch(source, /Tradetron|tradetron|apiDerivedTrades|apiDerivedTradeCount/);
 });
 
-test('trade history displays only the Delta Testnet ledger and does not merge inferred rows', () => {
-  assert.match(history, /Delta Testnet closed-trade history is unavailable or incomplete/);
-  assert.match(history, /DELTA TESTNET/);
-  assert.match(history, /tradesComplete/);
-  assert.doesNotMatch(history, /API-Derived|raw_pnl|derivedRows|tradetron/i);
-  // Explicitly label ledger rows whose fees or net P&L are not verified;
-  // this is not an inferred/API-derived trade source.
-  assert.match(history, /NET UNVERIFIED/);
+test('unified history keeps exchange fills distinct from verified trade lifecycle P&L', () => {
+  assert.match(history, /FILL ONLY/);
+  assert.match(history, /P&L NOT DERIVED/);
+  assert.match(history, /CLOSED_EXTERNALLY/);
+  assert.match(history, /P&amp;L NOT VERIFIED/);
+  assert.match(history, /NET VERIFIED/);
+  assert.match(history, /paper_only|PAPER ONLY/);
+  assert.match(history, /does not modify or delete database history/);
+  assert.match(history, /item\.exchange_order_id/);
+  assert.match(api, /select\('dd_fills', 'order=created_at\.desc&limit=1000'\)/);
+  assert.match(api, /deltaTestnetFillHistoryComplete/);
 });
 
 test('the dashboard no longer renders mirror coverage or signal record sections', () => {
