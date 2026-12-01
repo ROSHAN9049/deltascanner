@@ -1,5 +1,6 @@
 import { resolveMinimumStopDistancePct, roundStopLossAwayFromEntry } from '../shared/delta-risk-policy.js';
 import { normalizeDeltaOptionTicker } from './execution/delta-options-policy.mjs';
+import { analyseSniperScalping } from './strategies/sniper-scalping.mjs';
 import { normalizeIvRank, evaluateIvRank } from './options-regime-strategy.mjs';
 const n = v => Number.isFinite(+v) ? +v : 0;
 const optionalNumber = value => {
@@ -13,6 +14,9 @@ const MAIN_DETAIL_FIELDS = Object.freeze([
   'fee',
   'rsi',
   'vwap',
+  'sweepLow', 'sweepHigh', 'previous20Low', 'previous20High',
+  'previous20VolumeSma', 'volumeRatio', 'lowerWick', 'upperWick',
+  'closeLocation', 'bodyTopFraction', 'bodyBottomFraction', 'rewardRisk', 'trailingEnabled', 'managementMode',
   'localScore',
   'candlesFresh',
   'btcRegimeOverride',
@@ -452,6 +456,9 @@ function roundToTick(v, tick) {
   return Math.round(v / tick) * tick;
 }
 export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg) {
+  if (strategy === 'SCALPING') {
+    return analyseSniperScalping({ ticker, product, c1, c5, cfg, ema, closed, roundToTick });
+  }
   const price = n(ticker.mark_price || ticker.close);
   const change = n(ticker.ltp_change_24h);
   const bid = n(ticker.quotes?.best_bid);
