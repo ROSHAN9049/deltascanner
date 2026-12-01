@@ -76,11 +76,12 @@ function normalizeFill(row, orders) {
 
 export default function UnifiedTradeHistory({
   futuresTrades = [], optionPositions = [], optionOrders = [], fillRows = [], deltaOrders = [],
-  accountDataProtected = false, futuresComplete = false, optionsComplete = false, fillComplete = false
+  accountDataProtected = false, futuresComplete = false, optionsComplete = false, fillComplete = false,
+  defaultFromDate = '2026-12-01'
 }) {
   const [strategyFilter, setStrategyFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [fromDate, setFromDate] = useState('');
+  const [fromDate, setFromDate] = useState(defaultFromDate);
   const [toDate, setToDate] = useState('');
 
   const rows = useMemo(() => [
@@ -110,7 +111,7 @@ export default function UnifiedTradeHistory({
         <label>STATUS <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="ALL">All statuses</option><option value="OPEN">Open</option><option value="CLOSED">Closed</option><option value="FILL">Fill events</option><option value="FAILED">Failed / Cancelled</option></select></label>
         <label>FROM <input type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} /></label>
         <label>TO <input type="date" value={toDate} onChange={event => setToDate(event.target.value)} /></label>
-        <button type="button" onClick={() => { setStrategyFilter('ALL'); setStatusFilter('ALL'); setFromDate(''); setToDate(''); }}>RESET</button>
+        <button type="button" onClick={() => { setStrategyFilter('ALL'); setStatusFilter('ALL'); setFromDate(defaultFromDate); setToDate(''); }}>RESET</button>
       </div>
       <div className="tablewrap"><table><thead><tr><th>TIME (IST)</th><th>SYMBOL</th><th>MODE</th><th>STRATEGY</th><th>SIDE</th><th>ENTRY</th><th>EXIT</th><th>QTY</th><th>NET P&amp;L (USD / PTS)</th><th>STATUS</th><th>EXIT REASON</th><th>ORDER / EXECUTION ID</th></tr></thead><tbody>
         {visible.map(row => {
