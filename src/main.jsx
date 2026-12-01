@@ -210,7 +210,7 @@ function App() {
   const signalRows = (Array.isArray(state?.signalCache)
     ? state.signalCache
     : Array.isArray(state?.signals) ? state.signals : []).filter(row => {
-      const capturedAt = Date.parse(row?.captured_at || row?.updated_at || row?.created_at || '');
+      const capturedAt = Date.parse(row?.captured_at || row?.cached_at || row?.updated_at || row?.created_at || '');
       return Number.isFinite(capturedAt) && capturedAt >= strategyStartMs;
     });
   const optionCache = Array.isArray(state?.optionCache) ? state.optionCache : [];
