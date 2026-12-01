@@ -21,6 +21,7 @@ test('Strategy Defaults accurately describes Sniper Scalping',()=>{
   assert.ok(settings.includes('fixed 3R exchange TP; no trailing'));
   assert.doesNotMatch(settings,/scalping default 1\.25x|Scalping ≤3\.00x ATR|Scalping ≤2\.50x ATR/);
 });
+
 test('Strategy Defaults is Delta Testnet-focused and discloses exit-safety limitations',()=>{
   assert.match(settings,/Exits: Verify Delta Testnet exit orders and close events in the Delta Testnet Positions tab/);
   assert.match(settings,/Trailing stop: Do not assume trailing protection unless it is confirmed by the Delta Testnet execution configuration/);
