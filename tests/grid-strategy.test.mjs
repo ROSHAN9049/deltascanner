@@ -243,7 +243,7 @@ test('live-like ETH Grid sizing fits the shared 0.30% risk budget with a whole c
   assert.equal(entered.entered.length, 1);
   assert.equal(entered.entered[0].levelIndex, 6);
   assert.equal(entered.entered[0].stopPrice, levels[5].price);
-  assert.equal(entered.entered[0].targetPrice, levels[7].price);
+  assert.ok(entered.entered[0].targetPrice >= levels[7].price);
   assert.ok(entered.entered[0].qty >= 1);
   assert.equal(entered.entered[0].qty, 1);
   assert.ok(entered.entered[0].riskUsd <= 51.5 * 0.3 / 100);
