@@ -39,7 +39,8 @@ const MIGRATIONS = [
   'db/migrations/20261124000200_options_paper_spread_columns.sql',
   'db/migrations/20261127000100_free_tier_retention_cron.sql',
   'db/migrations/20261128000100_guarded_auto.sql',
-  'db/migrations/20261130000000_pbt_strategy_constraint.sql'
+  'db/migrations/20261130000000_pbt_strategy_constraint.sql',
+  'db/migrations/20261201000100_two_day_history_retention.sql'
 ];
 
 // These are the four "already exists" SQLSTATEs explicitly approved for skipping.
