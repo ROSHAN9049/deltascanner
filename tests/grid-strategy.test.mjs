@@ -39,17 +39,20 @@ test('Grid config accepts screener-qualified symbols while pool verification req
   setGridVerifiedPool([]);
 });
 
-test('grid levels use true geometric spacing and only lower levels are entry-enabled', () => {
+test('neutral grid has asymmetric lower BUY and upper SELL spacing', () => {
   const levels = buildGridLevels(80, 110, 8);
   assert.equal(levels.length, 8);
   assert.equal(levels[0].price, 80);
   assert.equal(levels[7].price, 110);
-  const stepA = levels[1].price / levels[0].price;
-  const stepB = levels[2].price / levels[1].price;
-  assert.ok(Math.abs(stepA - stepB) < 1e-10);
-  assert.ok(Math.abs(levels[7].price - 110) < 1e-8);
-  assert.equal(levels[6].targetIndex, 7);
-  assert.equal(levels[7].entryEnabled, false);
+  const lowerGapA = levels[1].price - levels[0].price;
+  const lowerGapB = levels[2].price - levels[1].price;
+  const upperGapA = levels[4].price - levels[3].price;
+  const upperGapB = levels[5].price - levels[4].price;
+  assert.ok(lowerGapA > upperGapA);
+  assert.ok(lowerGapB > upperGapB);
+  assert.ok(levels.every(level => level.entryEnabled));
+  assert.equal(levels[0].targetIndex, 1);
+  assert.equal(levels[7].targetIndex, 6);
 });
 
 test('grid configuration fails closed for invalid range and clamps user inputs', () => {
@@ -81,6 +84,22 @@ test('first enabled tick establishes a baseline; a later downward cross enters o
   assert.ok(next.entered[0].qty >= 1);
 });
 
+
+test('neutral Grid opens a SELL on an upward cross and closes it at the next lower rung with positive short PnL', () => {
+  const first = evaluateGridTick({ settings: baseSettings, state: createGridState(), price: 79,
+    equity: 5000, available: 5000, contractValue: 1, timestamp: Date.parse('2026-10-09T05:00:00Z') });
+  const opened = evaluateGridTick({ settings: baseSettings, state: first.state, price: 90,
+    equity: 5000, available: 5000, contractValue: 1, timestamp: Date.parse('2026-10-09T05:00:15Z') });
+  assert.equal(opened.entered.length, 1);
+  assert.equal(opened.entered[0].side, 'SELL');
+  assert.ok(opened.entered[0].targetPrice < opened.entered[0].entryPrice);
+  const state = { ...opened.state, positions: [{ ...opened.entered[0], stopPrice: opened.entered[0].stopPrice }] };
+  const closed = evaluateGridTick({ settings: baseSettings, state, price: opened.entered[0].targetPrice - 0.01,
+    equity: 5000, available: 5000, contractValue: 1, timestamp: Date.parse('2026-10-09T05:01:00Z') });
+  assert.equal(closed.exited.length, 1);
+  assert.ok(closed.exited[0].netPnl > 0);
+});
+
 test('position exits at the next higher grid level and frees the level for a new entry', () => {
   const openedAt = '2026-10-09T05:00:15.000Z';
   const prior = {
@@ -107,21 +126,20 @@ test('position exits at the next higher grid level and frees the level for a new
   assert.equal(reentered.entered[0].levelIndex, 6);
 });
 
-test('grid range break closes all simulated positions and halts new entries', () => {
+test('single price excursion does not liquidate the neutral grid; ATR-confirmed shifts are handled by execution engine', () => {
   const prior = {
     ...createGridState(), strategyStartEquity: 5000, highWaterEquity: 5000,
     dayStartEquity: 5000, tradeDate: '2026-10-09', wasEnabled: true, lastPrice: 82,
-    positions: [{ id: 'p1', levelIndex: 0, entryPrice: 80, targetPrice: 84.285714,
-      qty: 1, riskUsd: 1, openedAt: '2026-10-09T05:00:00.000Z' }]
+    positions: [{ id: 'p1', side: 'BUY', levelIndex: 0, entryPrice: 80, targetPrice: 84.285714,
+      stopPrice: 78, qty: 1, riskUsd: 1, openedAt: '2026-10-09T05:00:00.000Z' }]
   };
   const result = evaluateGridTick({
     settings: baseSettings, state: prior, price: 79,
     equity: 5000, available: 5000, contractValue: 0.001,
     timestamp: Date.parse('2026-10-09T05:00:15Z')
   });
-  assert.equal(result.state.positions.length, 0);
-  assert.equal(result.state.pausedReason, 'GRID_RANGE_BREAK');
-  assert.equal(result.state.status, 'HALTED');
+  assert.equal(result.state.positions.length, 1);
+  assert.equal(result.state.pausedReason, null);
 });
 
 test('daily loss guard closes positions and blocks entries even if price remains inside range', () => {

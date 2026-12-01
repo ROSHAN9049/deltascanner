@@ -14,6 +14,43 @@ const candidate = {
 };
 const product = { contract_value: 1, tick_size: 0.01, taker_commission_rate: 0.0005 };
 
+
+test('Testnet Grid sizes SELL entries with stop above entry and TP below entry', () => {
+  const result = sizeDeltaGridEntry({
+    candidate: { ...candidate, side: 'SELL', stopPrice: 101.5, targetPrice: 98,
+      targetCandidates: [98, 99] },
+    settings: { grid_risk_per_trade_pct: 1, grid_daily_loss_pct: 2, grid_max_positions: 1, max_leverage: 3 },
+    account: { equity: 10000, available: 10000 }, product,
+    riskEquity: 10000, remainingDailyRisk: 200
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.side, 'SELL');
+  assert.ok(result.stopPrice > result.entryPrice);
+  assert.ok(result.targetPrice < result.entryPrice);
+  const fill = assessDeltaGridEntryFill({ entryPrice: 100, stopPrice: result.stopPrice,
+    targetPrice: result.targetPrice, qty: result.qty, side: 'SELL', product,
+    riskBudget: result.riskBudget });
+  assert.equal(fill.ok, true);
+});
+
+test('Grid trailing breakout requires two consecutive 1m closes beyond 1.5x ATR', () => {
+  const candles = Array.from({ length: 15 }, (_, i) => ({
+    high: 100.5, low: 99.5, close: 100
+  }));
+  candles.push({ high: 103.1, low: 102.5, close: 103 });
+  assert.equal(getTrailingGridBreakoutDirection(103, { lowerPrice: 95, upperPrice: 102 }, candles), null);
+  candles.push({ high: 103.2, low: 102.6, close: 103.1 });
+  assert.equal(getTrailingGridBreakoutDirection(103.1, { lowerPrice: 95, upperPrice: 102 }, candles), 'UP');
+});
+
+test('Trailing Grid shift recentres the same bounded range on the breakout price', () => {
+  const shifted = calculateTrailingGridRange({ direction: 'UP', lowerPrice: 90, upperPrice: 110,
+    breakoutPrice: 120, minRangePct: 2, maxRangePct: 20 });
+  assert.equal(shifted.ok, true);
+  assert.ok(shifted.lowerPrice < 120 && shifted.upperPrice > 120);
+  assert.ok(Math.abs((shifted.lowerPrice + shifted.upperPrice) / 2 - 120) < 1e-8);
+});
+
 test('Testnet Grid widens a rung stop to the 1.50% floor and recomputes whole-contract risk', () => {
   const result = sizeDeltaGridEntry({
     candidate,

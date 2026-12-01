@@ -234,7 +234,9 @@ export function sizeDeltaGridEntry({
   let rewardPerContract = null;
   for (const targetCandidate of [...new Set(targetCandidates)]) {
     const roundedTarget = short
-      ? Number((Math.floor((targetCandidate / (tick > 0 ? tick : 1)) + 1e-10) * (tick > 0 ? tick : 1)).toPrecision(15))
+      ? (tick > 0
+        ? Number((Math.floor((targetCandidate / tick) + 1e-10) * tick).toPrecision(15))
+        : targetCandidate)
       : roundPriceUp(targetCandidate, tick);
     if (!(short ? roundedTarget < entry : roundedTarget > entry)) continue;
     const reward = (Math.abs(roundedTarget - entry) * cv) - roundTripCostsPerContract;

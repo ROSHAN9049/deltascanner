@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createGuardedAuto,
+  normalizeEmergencyStopStrategy,
   assertExactMinimumQuantity,
   assertKnownMargin,
   assertAttachedBracket,
@@ -9,6 +10,14 @@ import {
   verifyAttachedBracketOrEmergencyClose,
   resolveExchangeMinimumOrderSize
 } from '../worker/execution/guarded-auto.mjs';
+
+
+test('emergency stop preserves GRID strategy attribution instead of relabeling it Momentum', () => {
+  assert.equal(normalizeEmergencyStopStrategy('GRID'), 'GRID');
+  assert.equal(normalizeEmergencyStopStrategy('SCALPING'), 'SCALPING');
+  assert.equal(normalizeEmergencyStopStrategy('MOMENTUM'), 'MOMENTUM');
+  assert.equal(normalizeEmergencyStopStrategy('UNKNOWN_STRATEGY'), 'UNKNOWN');
+});
 
 function fixtures(overrides = {}) {
   const state = {

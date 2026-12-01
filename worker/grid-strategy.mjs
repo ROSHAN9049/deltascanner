@@ -262,14 +262,6 @@ export function evaluateGridTick({
   let protectiveStopHit = false;
   const costArgs = { contractValue: cv, makerFeeRate: feeRate, slippageRate: slipRate, at, symbol: cfg.symbol };
 
-  if (!state.pausedReason && cfg.valid && (cfg.enabled || state.positions.length > 0) &&
-      (currentPrice < cfg.lowerPrice * (1 - cfg.breakoutExitPct / 100) ||
-       currentPrice > cfg.upperPrice * (1 + cfg.breakoutExitPct / 100))) {
-    closeAll(state, currentPrice, 'GRID_RANGE_BREAK', costArgs);
-    state.pausedReason = 'GRID_RANGE_BREAK';
-    pushEvent(state, { type: 'HALT', reason: state.pausedReason, price: currentPrice }, at);
-  }
-
   if (emergencyStop && state.positions.length) {
     closeAll(state, currentPrice, 'EMERGENCY_STOP', costArgs);
   }
