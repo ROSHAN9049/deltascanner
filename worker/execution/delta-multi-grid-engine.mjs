@@ -55,8 +55,7 @@ export function applyGlobalGridProtectionHalt(symbolStates, symbols, reason, at)
 }
 
 const GLOBAL_ROOT_HALT_REASONS = new Set([
-  'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP',
-  'GRID_RANGE_BREAK'
+  'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP'
 ]);
 
 function aggregateGridState(symbolStates, symbols, previous = {}) {
@@ -585,7 +584,7 @@ export async function manageDeltaTestnetMultiGrid({
     'GRID_FILLED_ORDER_WITHOUT_POSITION', 'GRID_SYMBOL_CYCLE_ERROR',
   ]);
   const globalHardStopReasons = new Set([
-    'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP', 'GRID_RANGE_BREAK',
+    'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP',
   ]);
   const rootBeforeCycles = aggregateGridState(symbolStates, poolSymbols, previousRoot);
   const results = [];
