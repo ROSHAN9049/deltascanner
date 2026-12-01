@@ -29,7 +29,6 @@ const GRID_SCREENER_PAUSE_REASONS = new Set([
 ]);
 
 const GLOBAL_GRID_PROTECTION_HALT_REASONS = new Set([
-  'GRID_RANGE_BREAK',
   'GRID_BRACKET_UNVERIFIED_CANCELLED',
   'GRID_BRACKET_CANCEL_UNCONFIRMED',
 ]);
@@ -56,8 +55,7 @@ export function applyGlobalGridProtectionHalt(symbolStates, symbols, reason, at)
 }
 
 const GLOBAL_ROOT_HALT_REASONS = new Set([
-  'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP',
-  'GRID_RANGE_BREAK'
+  'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP'
 ]);
 
 function aggregateGridState(symbolStates, symbols, previous = {}) {
@@ -575,7 +573,7 @@ export async function manageDeltaTestnetMultiGrid({
   }
 
   const globalPauseReasons = new Set([
-    'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP', 'GRID_RANGE_BREAK',
+    'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP',
     'GRID_ENTRY_UNCONFIRMED', 'GRID_ORDER_ERROR_REQUIRES_MANUAL_REVIEW',
     'GRID_ORDER_RECONCILIATION_UNAVAILABLE', 'GRID_ORDER_CANCEL_UNCONFIRMED',
     'GRID_BRACKET_UNVERIFIED_CANCELLED', 'GRID_BRACKET_CANCEL_UNCONFIRMED',
@@ -586,7 +584,7 @@ export async function manageDeltaTestnetMultiGrid({
     'GRID_FILLED_ORDER_WITHOUT_POSITION', 'GRID_SYMBOL_CYCLE_ERROR',
   ]);
   const globalHardStopReasons = new Set([
-    'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP', 'GRID_RANGE_BREAK',
+    'EMERGENCY_STOP', 'DAILY_LOSS_LIMIT', 'OVERALL_DRAWDOWN_STOP',
   ]);
   const rootBeforeCycles = aggregateGridState(symbolStates, poolSymbols, previousRoot);
   const results = [];

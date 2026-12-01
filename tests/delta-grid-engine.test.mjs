@@ -14,6 +14,43 @@ const candidate = {
 };
 const product = { contract_value: 1, tick_size: 0.01, taker_commission_rate: 0.0005 };
 
+
+test('Testnet Grid sizes SELL entries with stop above entry and TP below entry', () => {
+  const result = sizeDeltaGridEntry({
+    candidate: { ...candidate, side: 'SELL', stopPrice: 101.5, targetPrice: 98,
+      targetCandidates: [98, 99] },
+    settings: { grid_risk_per_trade_pct: 1, grid_daily_loss_pct: 2, grid_max_positions: 1, max_leverage: 3 },
+    account: { equity: 10000, available: 10000 }, product,
+    riskEquity: 10000, remainingDailyRisk: 200
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.side, 'SELL');
+  assert.ok(result.stopPrice > result.entryPrice);
+  assert.ok(result.targetPrice < result.entryPrice);
+  const fill = assessDeltaGridEntryFill({ entryPrice: 100, stopPrice: result.stopPrice,
+    targetPrice: result.targetPrice, qty: result.qty, side: 'SELL', product,
+    riskBudget: result.riskBudget });
+  assert.equal(fill.ok, true);
+});
+
+test('Grid trailing breakout requires two consecutive 1m closes beyond 1.5x ATR', () => {
+  const candles = Array.from({ length: 15 }, (_, i) => ({
+    high: 100.5, low: 99.5, close: 100
+  }));
+  candles.push({ high: 105.6, low: 105.1, close: 105.5 });
+  assert.equal(getTrailingGridBreakoutDirection(105.5, { lowerPrice: 95, upperPrice: 102 }, candles), null);
+  candles.push({ high: 105.8, low: 105.2, close: 105.6 });
+  assert.equal(getTrailingGridBreakoutDirection(105.6, { lowerPrice: 95, upperPrice: 102 }, candles), 'UP');
+});
+
+test('Trailing Grid shift recentres the same bounded range on the breakout price', () => {
+  const shifted = calculateTrailingGridRange({ direction: 'UP', lowerPrice: 90, upperPrice: 110,
+    breakoutPrice: 120, minRangePct: 2, maxRangePct: 20 });
+  assert.equal(shifted.ok, true);
+  assert.ok(shifted.lowerPrice < 120 && shifted.upperPrice > 120);
+  assert.ok(Math.abs((shifted.lowerPrice + shifted.upperPrice) / 2 - 120) < 1e-8);
+});
+
 test('Testnet Grid widens a rung stop to the 1.50% floor and recomputes whole-contract risk', () => {
   const result = sizeDeltaGridEntry({
     candidate,
@@ -88,10 +125,13 @@ test('Testnet Grid chooses the nearest multi-rung TP that clears 1:1 after the h
     });
 
     assert.equal(result.ok, true, fixture.symbol + ' entry sizing');
-    const expectedTarget = Number((
-      Math.ceil((levels[fixture.expectedTargetIndex].price / liveProduct.tick_size) - 1e-10) *
-      liveProduct.tick_size
-    ).toPrecision(15));
+    const expectedTarget = targetCandidates.map(target => Number((
+      Math.ceil((target / liveProduct.tick_size) - 1e-10) * liveProduct.tick_size
+    ).toPrecision(15))).find(target => {
+      const reward = (target - entryPrice) * liveProduct.contract_value -
+        entryPrice * liveProduct.contract_value * 2 * (liveProduct.taker_commission_rate + 0.0002);
+      return reward + 1e-8 >= result.riskPerContract;
+    });
     assert.equal(result.targetPrice, expectedTarget);
     assert.ok(result.stopDistancePct >= 1.5);
     assert.ok(result.rewardRiskRatio >= 1);
@@ -326,27 +366,26 @@ test('Grid protection failure halts both configured symbols immediately in the s
 
 test('Trailing Grid shifts the breached range outward by the configured 10% bands', () => {
   const up = calculateTrailingGridRange({
-    direction: 'UP', lowerPrice: 90, upperPrice: 100, breakoutExitPct: 1.2, maxRangePct: 50
+    direction: 'UP', lowerPrice: 90, upperPrice: 100, breakoutPrice: 115, maxRangePct: 50
   });
   assert.equal(up.ok, true);
-  assert.equal(up.lowerPrice, 90);
-  assert.ok(up.upperPrice > 111.31 && up.upperPrice < 111.33);
+  assert.ok(Math.abs((up.lowerPrice + up.upperPrice) / 2 - 115) < 1e-8);
 
   const down = calculateTrailingGridRange({
-    direction: 'DOWN', lowerPrice: 90, upperPrice: 100, breakoutExitPct: 1.2, maxRangePct: 50
+    direction: 'DOWN', lowerPrice: 90, upperPrice: 100, breakoutPrice: 85, maxRangePct: 50
   });
   assert.equal(down.ok, true);
-  assert.ok(down.lowerPrice > 80.02 && down.lowerPrice < 80.04);
-  assert.equal(down.upperPrice, 99);
+  assert.ok(Math.abs((down.lowerPrice + down.upperPrice) / 2 - 85) < 1e-8);
   assert.ok(down.upperPrice > down.lowerPrice);
 });
 
-test('Trailing Grid breakout triggers at the configured 1.2% upper and lower thresholds', () => {
-  const config = { lowerPrice: 100, upperPrice: 200, breakoutExitPct: 1.2 };
-  assert.equal(getTrailingGridBreakoutDirection(202.4, config), 'UP');
-  assert.equal(getTrailingGridBreakoutDirection(98.8, config), 'DOWN');
-  assert.equal(getTrailingGridBreakoutDirection(201, config), null);
-  assert.equal(getTrailingGridBreakoutDirection(99, config), null);
+test('Trailing Grid breakout requires two completed 1m closes beyond 1.5x ATR', () => {
+  const config = { lowerPrice: 100, upperPrice: 200 };
+  const flat = Array.from({ length: 15 }, () => ({ high: 201, low: 199, close: 200 }));
+  const oneBreak = [...flat, { high: 206, low: 205, close: 205.5 }];
+  assert.equal(getTrailingGridBreakoutDirection(205.5, config, oneBreak), null);
+  const twoBreaks = [...oneBreak, { high: 206.2, low: 205.2, close: 205.7 }];
+  assert.equal(getTrailingGridBreakoutDirection(205.7, config, twoBreaks), 'UP');
 });
 
 test('Trailing Grid counts only distinct shifts inside the preceding rolling hour', () => {
@@ -361,7 +400,7 @@ test('Trailing Grid counts only distinct shifts inside the preceding rolling hou
   assert.deepEqual(retained, ['2026-11-07T05:30:00.000Z']);
 });
 
-test('Trailing Grid market shift cancels pending Grid entries and verifies all Grid positions flat before saving new bounds', async () => {
+test('Trailing Grid market shift cancels pending entries while retaining open positions and their brackets', async () => {
   const calls = [];
   const updates = [];
   const logs = [];
@@ -441,14 +480,12 @@ test('Trailing Grid market shift cancels pending Grid entries and verifies all G
   });
   assert.equal(result.ok, true);
   assert.deepEqual(calls.filter(row => row[0] === 'cancelOrder').map(row => row[1]), [101, 202]);
-  assert.deepEqual(calls.filter(row => row[0] === 'closeMarket').map(row => row.slice(1)), [
-    ['PAXGUSD', 2], ['BTCUSD', 3]
-  ]);
-  assert.equal(positions.length, 0);
+  assert.deepEqual(calls.filter(row => row[0] === 'closeMarket'), []);
+  assert.equal(positions.length, 2);
   const settingsUpdate = updates.find(row => row.table === 'dd_settings');
-  assert.equal(settingsUpdate.patch.grid_symbol_configs.PAXGUSD.lowerPrice, 3780);
-  assert.ok(settingsUpdate.patch.grid_symbol_configs.PAXGUSD.upperPrice > 4660);
-  assert.equal(result.state.positions.length, 0);
+  const shifted = settingsUpdate.patch.grid_symbol_configs.PAXGUSD;
+  assert.ok(shifted.lowerPrice < 4250.4 && shifted.upperPrice > 4250.4);
+  assert.equal(result.state.positions.length, 1);
   assert.equal(result.state.pendingEntries.length, 0);
   assert.equal(result.state.events.at(-1).type, 'SHIFT');
   assert.equal(result.state.events.at(-1).pnlPendingReconciliation, true);
@@ -594,29 +631,28 @@ test('Trailing shift on the active symbol ignores a separately paused PAXGUSD Fu
 test('Trailing Grid shifts retain the 10% shift but clamp width to configured ATR limits', () => {
   const narrow = calculateTrailingGridRange({
     direction: 'UP', lowerPrice: 100, upperPrice: 101,
-    breakoutExitPct: 1.2, shiftPct: 10, minRangePct: 2, maxRangePct: 20
+    breakoutPrice: 120, minRangePct: 2, maxRangePct: 20
   });
   assert.equal(narrow.ok, true);
   assert.equal(narrow.clamped, true);
   assert.ok(narrow.widthPct >= 2 && narrow.widthPct <= 20);
   const wide = calculateTrailingGridRange({
     direction: 'UP', lowerPrice: 100, upperPrice: 140,
-    breakoutExitPct: 1.2, shiftPct: 10, minRangePct: 2, maxRangePct: 20
+    breakoutPrice: 120, minRangePct: 2, maxRangePct: 20
   });
   assert.equal(wide.ok, true);
   assert.equal(wide.clamped, true);
   assert.ok(wide.widthPct <= 20 + 1e-8);
 });
 
-test('global 1.2% Grid range break halts every configured symbol', () => {
+test('single ATR-confirmed trailing shift does not create a pool-wide hard halt', () => {
   const states = {
     PAXGUSD: { status: 'ACTIVE', positions: [{ symbol: 'PAXGUSD', qty: 1 }] },
     BTCUSD: { status: 'ACTIVE', positions: [{ symbol: 'BTCUSD', qty: 1 }] }
   };
-  const halted = applyGlobalGridProtectionHalt(states, ['PAXGUSD', 'BTCUSD'], 'GRID_RANGE_BREAK', '2026-11-10T00:00:00.000Z');
-  assert.equal(halted.PAXGUSD.status, 'HALTED');
-  assert.equal(halted.BTCUSD.status, 'HALTED');
-  assert.equal(halted.PAXGUSD.pausedReason, 'GRID_RANGE_BREAK');
+  const unchanged = applyGlobalGridProtectionHalt(states, ['PAXGUSD', 'BTCUSD'], 'GRID_RANGE_BREAK', '2026-11-10T00:00:00.000Z');
+  assert.equal(unchanged.PAXGUSD.status, 'ACTIVE');
+  assert.equal(unchanged.BTCUSD.status, 'ACTIVE');
 });
 
 

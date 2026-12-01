@@ -188,23 +188,22 @@ export function sizeDeltaGridEntry({
   const entry = numberOrNull(candidate.entryPrice);
   const nativeStop = numberOrNull(candidate.stopPrice);
   const nativeTarget = numberOrNull(candidate.targetPrice);
+  const side = String(candidate.side || 'BUY').toUpperCase();
+  const short = side === 'SELL';
   const tick = numberOrNull(product.tick_size ?? product.tickSize);
   const contractValue = numberOrNull(product.contract_value);
   const cv = contractValue !== null && contractValue > 0 ? contractValue : null;
-  if (!(entry > 0 && nativeStop > 0 && nativeStop < entry && nativeTarget > entry && cv > 0)) {
+  if (!['BUY', 'SELL'].includes(side) || !(entry > 0 && nativeStop > 0 && nativeTarget > 0 && cv > 0) ||
+      (short ? !(nativeStop > entry && nativeTarget < entry) : !(nativeStop < entry && nativeTarget > entry))) {
     return { ok: false, reason: 'GRID_PRODUCT_OR_BRACKET_METADATA_INVALID' };
   }
-
   const floorPct = resolveMinimumStopDistancePct(minStopDistancePct);
-  const floorStop = entry * (1 - floorPct / 100);
-  // Preserve the more protective of the native ATR/range stop and Delta's
-  // hard minimum stop distance. The TP is selected independently below.
-  const atrBufferedStop = candidate.atrBufferedStop === true ? Math.min(nativeStop, floorStop) : floorStop;
-  const stop = roundStopLossAwayFromEntry(atrBufferedStop, tick, 'BUY');
-  if (!(stop > 0 && stop < entry)) {
-    return { ok: false, reason: 'GRID_TICK_ROUNDED_BRACKET_INVALID' };
-  }
-  const stopDistancePct = (entry - stop) / entry * 100;
+  const floorStop = entry * (short ? (1 + floorPct / 100) : (1 - floorPct / 100));
+  const atrBufferedStop = candidate.atrBufferedStop === true
+    ? (short ? Math.max(nativeStop, floorStop) : Math.min(nativeStop, floorStop)) : floorStop;
+  const stop = roundStopLossAwayFromEntry(atrBufferedStop, tick, side);
+  if (!(stop > 0 && (short ? stop > entry : stop < entry))) return { ok: false, reason: 'GRID_TICK_ROUNDED_BRACKET_INVALID' };
+  const stopDistancePct = Math.abs(entry - stop) / entry * 100;
   if (stopDistancePct + 1e-9 < floorPct) {
     return { ok: false, reason: 'GRID_STOP_BELOW_DELTA_MINIMUM' };
   }
@@ -215,7 +214,7 @@ export function sizeDeltaGridEntry({
     : makerFallback !== null ? Math.max(0, makerFallback) : 0.0006;
   const slipRate = Math.max(0, Math.min(0.0025, n(slippagePct) / 100));
   const roundTripCostsPerContract = entry * cv * 2 * (feeRate + slipRate);
-  const riskPerContract = ((entry - stop) * cv) + roundTripCostsPerContract;
+  const riskPerContract = (Math.abs(entry - stop) * cv) + roundTripCostsPerContract;
   if (!(riskPerContract > 0)) {
     return { ok: false, reason: 'GRID_REWARD_RISK_BELOW_MINIMUM' };
   }
@@ -229,21 +228,25 @@ export function sizeDeltaGridEntry({
     nativeTarget
   ]
     .map(numberOrNull)
-    .filter(value => value !== null && value > entry)
-    .sort((a, b) => a - b);
+    .filter(value => value !== null && (short ? value < entry : value > entry))
+    .sort((a, b) => short ? b - a : a - b);
   let target = null;
   let rewardPerContract = null;
   for (const targetCandidate of [...new Set(targetCandidates)]) {
-    const roundedTarget = roundPriceUp(targetCandidate, tick);
-    if (!(roundedTarget > entry)) continue;
-    const reward = ((roundedTarget - entry) * cv) - roundTripCostsPerContract;
+    const roundedTarget = short
+      ? (tick > 0
+        ? Number((Math.floor((targetCandidate / tick) + 1e-10) * tick).toPrecision(15))
+        : targetCandidate)
+      : roundPriceUp(targetCandidate, tick);
+    if (!(short ? roundedTarget < entry : roundedTarget > entry)) continue;
+    const reward = (Math.abs(roundedTarget - entry) * cv) - roundTripCostsPerContract;
     if (reward + 1e-8 >= riskPerContract) {
       target = roundedTarget;
       rewardPerContract = reward;
       break;
     }
   }
-  if (!(target > entry && rewardPerContract !== null && rewardPerContract + 1e-8 >= riskPerContract)) {
+  if (!((short ? target < entry : target > entry) && rewardPerContract !== null && rewardPerContract + 1e-8 >= riskPerContract)) {
     return { ok: false, reason: 'GRID_REWARD_RISK_BELOW_MINIMUM' };
   }
 
@@ -272,6 +275,7 @@ export function sizeDeltaGridEntry({
 
   return {
     ok: true,
+    side,
     qty,
     entryPrice: entry,
     stopPrice: stop,
@@ -303,21 +307,24 @@ export function assessDeltaGridEntryFill({
   const entry = numberOrNull(entryPrice);
   const stop = numberOrNull(stopPrice);
   const target = numberOrNull(targetPrice);
+  const side = String(arguments[0]?.side || 'BUY').toUpperCase();
+  const short = side === 'SELL';
   const quantity = numberOrNull(qty);
   const contractValue = numberOrNull(product.contract_value);
-  if (!(entry > 0 && stop > 0 && stop < entry && target > entry &&
+  if (!['BUY', 'SELL'].includes(side) || !(entry > 0 && stop > 0 &&
+      (short ? stop > entry && target < entry : stop < entry && target > entry) &&
       Number.isSafeInteger(quantity) && quantity > 0 && contractValue > 0)) {
     return { ok: false, reason: 'GRID_FILLED_BRACKET_INVALID' };
   }
-  const stopDistancePct = (entry - stop) / entry * 100;
+  const stopDistancePct = Math.abs(entry - stop) / entry * 100;
   const minimum = resolveMinimumStopDistancePct(minStopDistancePct);
   if (stopDistancePct + 1e-9 < minimum) {
     return { ok: false, reason: 'GRID_FILLED_STOP_BELOW_DELTA_MINIMUM', stopDistancePct, minimum };
   }
   const costsPerContract = entry * contractValue * 2 *
     (Math.max(0, n(feeRate)) + Math.max(0, n(slippageRate)));
-  const riskPerContract = (entry - stop) * contractValue + costsPerContract;
-  const rewardPerContract = (target - entry) * contractValue - costsPerContract;
+  const riskPerContract = Math.abs(entry - stop) * contractValue + costsPerContract;
+  const rewardPerContract = Math.abs(target - entry) * contractValue - costsPerContract;
   const riskUsd = riskPerContract * quantity;
   const rewardUsd = rewardPerContract * quantity;
   if (!(rewardPerContract >= riskPerContract)) {
@@ -326,7 +333,7 @@ export function assessDeltaGridEntryFill({
   if (numberOrNull(riskBudget) !== null && riskUsd > n(riskBudget) + 1e-8) {
     return { ok: false, reason: 'GRID_FILLED_RISK_BUDGET_EXCEEDED', riskUsd, riskBudget: n(riskBudget), rewardUsd, stopDistancePct };
   }
-  return { ok: true, riskUsd, rewardUsd, riskPerContract, rewardPerContract, rewardRiskRatio: rewardUsd / riskUsd, stopDistancePct };
+  return { ok: true, side, riskUsd, rewardUsd, riskPerContract, rewardPerContract, rewardRiskRatio: rewardUsd / riskUsd, stopDistancePct };
 }
 
 async function saveState(database, state, timestamp) {
@@ -363,62 +370,44 @@ function parseOrderRaw(value) {
   return {};
 }
 
-export function calculateTrailingGridRange({
-  direction, lowerPrice, upperPrice, breakoutExitPct = 1.2, shiftPct = 10,
-  minRangePct = 2, maxRangePct = 20
-} = {}) {
-  const lower = numberOrNull(lowerPrice);
-  const upper = numberOrNull(upperPrice);
-  const breakoutPct = numberOrNull(breakoutExitPct);
-  const shift = numberOrNull(shiftPct);
-  const normalizedDirection = text(direction).toUpperCase();
-  if (!(lower > 0 && upper > lower && breakoutPct >= 0 && shift > 0) ||
-      !['UP', 'DOWN'].includes(normalizedDirection)) {
+export function calculateTrailingGridRange({ direction, lowerPrice, upperPrice, breakoutPrice, minRangePct = 2, maxRangePct = 20 } = {}) {
+  const lower = numberOrNull(lowerPrice), upper = numberOrNull(upperPrice), center = numberOrNull(breakoutPrice);
+  const side = text(direction).toUpperCase();
+  if (!(lower > 0 && upper > lower && center > 0) || !['UP', 'DOWN'].includes(side)) {
     return { ok: false, reason: 'GRID_TRAILING_RANGE_INVALID' };
   }
-  const upperBreakPrice = upper * (1 + breakoutPct / 100);
-  const lowerBreakPrice = lower * (1 - breakoutPct / 100);
-  const nextLower = normalizedDirection === 'UP'
-    ? upper * (1 - shift / 100)
-    : lowerBreakPrice * (1 - shift / 100);
-  let nextUpper = normalizedDirection === 'UP'
-    ? upperBreakPrice * (1 + shift / 100)
-    : lower * (1 + shift / 100);
-  if (!(Number.isFinite(nextLower) && nextLower > 0 &&
-      Number.isFinite(nextUpper) && nextUpper > nextLower)) {
-    return { ok: false, reason: 'GRID_TRAILING_RANGE_INVALID' };
-  }
-  const minPct = numberOrNull(minRangePct) ?? 2;
-  const maxPct = numberOrNull(maxRangePct) ?? 20;
-  if (!(minPct > 0 && maxPct >= minPct && maxPct < 100)) {
-    return { ok: false, reason: 'GRID_TRAILING_RANGE_LIMITS_INVALID' };
-  }
-  const center = (nextLower + nextUpper) / 2;
-  const rawWidthPct = (nextUpper - nextLower) / center * 100;
-  const clampedWidthPct = Math.max(minPct, Math.min(maxPct, rawWidthPct));
-  const halfWidth = center * clampedWidthPct / 200;
-  nextUpper = center + halfWidth;
-  const clampedLower = center - halfWidth;
-  return {
-    ok: true,
-    direction: normalizedDirection,
-    breakoutPrice: normalizedDirection === 'UP' ? upperBreakPrice : lowerBreakPrice,
-    lowerPrice: Number(clampedLower.toPrecision(12)),
-    upperPrice: Number(nextUpper.toPrecision(12)),
-    widthPct: clampedWidthPct,
-    rawWidthPct,
-    clamped: Math.abs(clampedWidthPct - rawWidthPct) > 1e-9
-  };
+  const rawWidthPct = (upper - lower) / ((upper + lower) / 2) * 100;
+  const minPct = numberOrNull(minRangePct) ?? 2, maxPct = numberOrNull(maxRangePct) ?? 20;
+  if (!(minPct > 0 && maxPct >= minPct && maxPct < 100)) return { ok: false, reason: 'GRID_TRAILING_RANGE_LIMITS_INVALID' };
+  const widthPct = Math.max(minPct, Math.min(maxPct, rawWidthPct));
+  const half = center * widthPct / 200;
+  return { ok: true, direction: side, breakoutPrice: center,
+    lowerPrice: Number((center - half).toPrecision(12)), upperPrice: Number((center + half).toPrecision(12)),
+    widthPct, rawWidthPct, clamped: Math.abs(widthPct - rawWidthPct) > 1e-9 };
 }
 
-export function getTrailingGridBreakoutDirection(markPrice, config = {}) {
-  const mark = numberOrNull(markPrice);
-  const lower = numberOrNull(config.lowerPrice);
-  const upper = numberOrNull(config.upperPrice);
-  const breakoutPct = numberOrNull(config.breakoutExitPct ?? 1.2);
-  if (!(mark > 0 && lower > 0 && upper > lower && breakoutPct >= 0)) return null;
-  if (mark >= upper * (1 + breakoutPct / 100)) return 'UP';
-  if (mark <= lower * (1 - breakoutPct / 100)) return 'DOWN';
+export function calculateGridAtr(candles, period = 14) {
+  const rows = (Array.isArray(candles) ? candles : []).filter(row =>
+    n(row?.high) > 0 && n(row?.low) > 0 && n(row?.close) > 0
+  ).slice(-Math.max(3, Math.floor(period) + 1));
+  if (rows.length < 3) return null;
+  const tr = [];
+  for (let i = 1; i < rows.length; i += 1) {
+    const high = n(rows[i].high), low = n(rows[i].low), prev = n(rows[i - 1].close);
+    tr.push(Math.max(high - low, Math.abs(high - prev), Math.abs(low - prev)));
+  }
+  const sample = tr.slice(-Math.max(2, Math.floor(period)));
+  return sample.reduce((sum, value) => sum + value, 0) / sample.length;
+}
+export function getTrailingGridBreakoutDirection(markPrice, config = {}, candles = []) {
+  const mark = numberOrNull(markPrice), lower = numberOrNull(config.lowerPrice), upper = numberOrNull(config.upperPrice);
+  const atr = calculateGridAtr(candles, 14);
+  const recent = (Array.isArray(candles) ? candles : []).slice(-2);
+  if (!(mark > 0 && lower > 0 && upper > lower && atr > 0) ||
+      recent.length !== 2 || recent.some(row => !(n(row?.close) > 0))) return null;
+  const threshold = 1.5 * atr;
+  if (recent.every(row => n(row.close) >= upper + threshold) && mark >= upper + threshold) return 'UP';
+  if (recent.every(row => n(row.close) <= lower - threshold) && mark <= lower - threshold) return 'DOWN';
   return null;
 }
 
@@ -453,7 +442,7 @@ export async function executeTrailingGridShift({
   const mark = numberOrNull(markPrice);
   const shift = calculateTrailingGridRange({
     direction, lowerPrice: currentConfig.lowerPrice, upperPrice: currentConfig.upperPrice,
-    breakoutExitPct: currentConfig.breakoutExitPct, shiftPct: 10,
+    breakoutPrice: mark,
     minRangePct: Number(settings.grid_min_range_pct ?? process.env.GRID_MIN_RANGE_PCT ?? 2),
     maxRangePct: Number(settings.grid_max_range_pct ?? process.env.GRID_MAX_RANGE_PCT ?? 20)
   });
@@ -565,8 +554,8 @@ export async function executeTrailingGridShift({
           Math.abs(dbEntry - exchangeEntry) > Math.max(1e-8, Math.abs(exchangeEntry) * 1e-6)) {
         throw new Error('Exchange/database Grid entry-price mismatch on ' + positionSymbol);
       }
-      if (text(position.side).toUpperCase() !== 'BUY') {
-        throw new Error('Unexpected non-BUY Grid exposure found on ' + positionSymbol);
+      if (!['BUY', 'SELL'].includes(text(position.side).toUpperCase())) {
+        throw new Error('Unknown Grid exposure side found on ' + positionSymbol);
       }
     }
 
@@ -625,41 +614,16 @@ export async function executeTrailingGridShift({
       });
     }
 
-    // Close each Grid-owned position with a reduce-only market exit and verify
-    // each symbol flat from a fresh exchange position snapshot.
-    const afterCancels = await executor.getOpenPositions();
-    if (!Array.isArray(afterCancels)) throw new Error('Exchange position snapshot is malformed after Grid order cancellation');
-    const remainingConfiguredExposure = afterCancels.filter(position =>
-      configured.has(text(position?.symbol).toUpperCase()) && n(position?.qty) > 0
-    );
-    for (const position of remainingConfiguredExposure) {
-      const positionSymbol = text(position?.symbol).toUpperCase();
-      const dbPosition = openRowsBySymbol.get(positionSymbol);
-      const positionClientId = text(position?.client_order_id);
-      const dbClientId = text(dbPosition?.client_order_id);
-      if (!dbPosition || !dbClientId.toUpperCase().startsWith('DDG-') ||
-          (positionClientId && positionClientId !== dbClientId &&
-            !gridOrderClientIds.has(positionClientId)) ||
-          Math.abs(n(dbPosition.qty) - n(position.qty)) > 0 ||
-          text(dbPosition.side).toUpperCase() !== text(position.side).toUpperCase()) {
-        throw new Error('Grid ownership/reconciliation changed during cancellation on ' + positionSymbol);
-      }
-    }
-    const closeSymbols = [...new Set(remainingConfiguredExposure.map(position =>
-      text(position?.symbol).toUpperCase()
-    ))];
-    for (const closeSymbol of closeSymbols) {
-      const position = remainingConfiguredExposure.find(row => text(row?.symbol).toUpperCase() === closeSymbol);
-      const close = await closeAndVerify(executor, closeSymbol, n(position?.qty));
-      if (!close.closed) throw new Error('Market close could not be verified flat for ' + closeSymbol);
-    }
+    // Do not liquidate existing positions during a range shift: their
+    // exchange-side hard SL/TP brackets remain active and unchanged.
     const finalPositions = await executor.getOpenPositions();
     if (!Array.isArray(finalPositions)) throw new Error('Final exchange position snapshot is malformed after trailing shift');
     const residualExposure = finalPositions.filter(position =>
       configured.has(text(position?.symbol).toUpperCase()) && n(position?.qty) > 0
     );
-    if (residualExposure.length) throw new Error('Exchange still reports configured-symbol exposure after trailing shift market closes');
-
+    if (residualExposure.some(position => !openRowsBySymbol.get(text(position.symbol).toUpperCase()))) {
+      throw new Error('Unowned exposure appeared during trailing shift; no positions were modified');
+    }
     const oldConfigMap = settings.grid_symbol_configs && typeof settings.grid_symbol_configs === 'object'
       ? settings.grid_symbol_configs : {};
     const nextConfigMap = { ...oldConfigMap };
@@ -671,11 +635,11 @@ export async function executeTrailingGridShift({
       ...existing, lowerPrice: shift.lowerPrice, upperPrice: shift.upperPrice, levelsCount
     };
     const nextShiftTimestamps = [...recentShifts, at];
-    state.positions = [];
+    state.positions = (Array.isArray(state.positions) ? state.positions : []).map(position => ({ ...position }));
     state.pendingEntries = [];
-    state.openRiskUsd = 0;
-    state.unrealizedPnl = 0;
-    state.lastPrice = 0;
+    state.openRiskUsd = state.positions.reduce((sum, position) => sum + Math.max(0, n(position.riskUsd)), 0);
+    state.unrealizedPnl = null;
+    state.lastPrice = mark;
     state.currentPrice = mark;
     state.lastTickAt = at;
     state.wasEnabled = true;
@@ -715,16 +679,16 @@ export async function executeTrailingGridShift({
     await database.update('dd_settings', 'id=eq.1', update);
     await database.log('INFO',
       'Shifted Grid ' + direction + ' at price ' + mark +
-      '; exchange market exits verified flat; realized P&L pending Delta trade-ledger reconciliation',
+      '; existing positions and exchange-side SL/TP brackets retained; P&L pending Delta trade-ledger reconciliation',
       {
         symbol: normalizedSymbol, direction, markPrice: mark,
         previousRange: { lowerPrice: numberOrNull(currentConfig.lowerPrice), upperPrice: numberOrNull(currentConfig.upperPrice) },
         nextRange: { lowerPrice: shift.lowerPrice, upperPrice: shift.upperPrice },
-        closedGridSymbols: closeSymbols, cancelledGridEntryCount: pendingGridEntries.length,
+        retainedBracketedPositionCount: residualExposure.length, cancelledGridEntryCount: pendingGridEntries.length,
         shiftCountInLastHour: nextShiftTimestamps.length, realizedPnlVerified: false, orderRoutingAttempted: true
       }
     ).catch(() => {});
-    return { ok: true, shifted: true, state, event, closedGridSymbols: closeSymbols };
+    return { ok: true, shifted: true, state, event, retainedBracketedPositions: residualExposure.length };
   } catch (error) {
     return fail('GRID_TRAILING_SHIFT_UNCONFIRMED', error);
   }
@@ -1212,7 +1176,7 @@ export async function manageDeltaTestnetGrid({
     text(row?.role).toUpperCase() === 'ENTRY' &&
     !terminalOrderStates.has(text(row?.state).toUpperCase())
   ) || null;
-  const trailingDirection = getTrailingGridBreakoutDirection(mark, config);
+  const trailingDirection = getTrailingGridBreakoutDirection(mark, config, candles);
   const canExecuteTrailingShift = settings.grid_enabled === true &&
     settings.gridTrailingEnvironmentEnabled === true &&
     settings.grid_trailing_enabled === true &&
@@ -1415,7 +1379,7 @@ export async function manageDeltaTestnetGrid({
 
   let livePosition = null;
   if (exchangeSymbolPosition) {
-    if (exchangeSymbolPosition.side !== 'BUY') {
+    if (!['BUY', 'SELL'].includes(text(exchangeSymbolPosition.side).toUpperCase())) {
       state.status = 'HALTED';
       state.pausedReason = 'GRID_UNSUPPORTED_POSITION_SIDE';
       return block('GRID_UNSUPPORTED_POSITION_SIDE');
@@ -1443,8 +1407,9 @@ export async function manageDeltaTestnetGrid({
       actualStop > 0 && actualTarget > 0 &&
       (expectedStop === null || samePrice(actualStop, expectedStop, product.tick_size)) &&
       (expectedTarget === null || samePrice(actualTarget, expectedTarget, product.tick_size)) &&
-      actualStop < n(exchangeSymbolPosition.entry_price) &&
-      actualTarget > n(exchangeSymbolPosition.entry_price);
+      (text(exchangeSymbolPosition.side).toUpperCase() === 'SELL'
+        ? actualStop > n(exchangeSymbolPosition.entry_price) && actualTarget < n(exchangeSymbolPosition.entry_price)
+        : actualStop < n(exchangeSymbolPosition.entry_price) && actualTarget > n(exchangeSymbolPosition.entry_price));
 
     if (!protectionVerified) {
       let closed = false;
@@ -1482,7 +1447,7 @@ export async function manageDeltaTestnetGrid({
       ? Number(priorPosition.levelIndex) : n(nearestLevel.index);
     const qty = n(exchangeSymbolPosition.qty);
     const cv = n(product.contract_value) || 1;
-    const riskUsd = Math.max(0, (entryPrice - actualStop) * qty * cv);
+    const riskUsd = Math.max(0, Math.abs(entryPrice - actualStop) * qty * cv);
     livePosition = {
       id: priorPosition.id || clientOrderId || 'DDG-' + symbol,
       bridgeExecutionId: clientOrderId || null,
@@ -1508,16 +1473,11 @@ export async function manageDeltaTestnetGrid({
       n(pnl.dayPnl) + state.unrealizedPnl <= -dailyCap;
     const drawdownBreach = state.currentEquity !== null &&
       n(state.highWaterEquity) > 0 && state.drawdownPct >= config.maxDrawdownPct;
-    const rangeBreak = config.valid && (
-      mark < config.lowerPrice * (1 - config.breakoutExitPct / 100) ||
-      mark > config.upperPrice * (1 + config.breakoutExitPct / 100)
-    );
     const exitReason = settings.emergency_stop === true ? 'EMERGENCY_STOP'
       : settings.gridGlobalHardStopReason || sharedGridStopReason
         ? (settings.gridGlobalHardStopReason || sharedGridStopReason)
-        : rangeBreak ? 'GRID_RANGE_BREAK'
-          : dailyBreach ? 'DAILY_LOSS_LIMIT'
-            : drawdownBreach ? 'OVERALL_DRAWDOWN_STOP' : null;
+        : dailyBreach ? 'DAILY_LOSS_LIMIT'
+          : drawdownBreach ? 'OVERALL_DRAWDOWN_STOP' : null;
 
     if (exitReason) {
       try {
@@ -1689,7 +1649,7 @@ export async function manageDeltaTestnetGrid({
     return { state, safety };
   }
   const adjusted = sizeDeltaGridEntry({
-    candidate: { ...candidate, entryPrice: mark },
+    candidate,
     settings: { ...settings, grid_max_positions: 1 },
     account,
     product,
@@ -1710,14 +1670,14 @@ export async function manageDeltaTestnetGrid({
     return block(adjusted.reason);
   }
 
-  const executionClientId = 'DDG-' + symbol + '-G' +
+  const executionClientId = 'DDG-' + symbol + '-' + String(candidate.side || 'BUY') + '-G' +
     (n(candidate.levelIndex) + 1) + '-' + Math.floor(timestamp / 1000).toString(36);
   let submittedOrder = null;
   let submittedOrderId = null;
   let bracketVerified = false;
   try {
     submittedOrder = await executor.placeBracketOrder(
-      symbol, 'BUY', adjusted.qty, adjusted.entryPrice,
+      symbol, adjusted.side, adjusted.qty, adjusted.entryPrice,
       adjusted.stopPrice, adjusted.targetPrice,
       { strategy: 'GRID', clientOrderId: executionClientId, orderType: 'limit_order' }
     );
@@ -1767,8 +1727,9 @@ export async function manageDeltaTestnetGrid({
       throw new Error('Grid limit order acknowledgement is ambiguous; reservation retained and Grid halted');
     }
     const filledPosition = await findOpenPosition(executor, symbol);
-    if (!filledPosition || filledPosition.side !== 'BUY' || !(n(filledPosition.qty) > 0)) {
-      throw new Error('Filled Grid entry has no matching open Delta Testnet position snapshot');
+    if (!filledPosition || text(filledPosition.side).toUpperCase() !== text(candidate.side || 'BUY').toUpperCase() ||
+        !(n(filledPosition.qty) > 0)) {
+      throw new Error('Filled Grid entry has no matching side-aware Delta Testnet position snapshot');
     }
     const entryFill = n(filledPosition.entry_price) || adjusted.entryPrice;
     const fillAssessment = assessDeltaGridEntryFill({
@@ -1778,6 +1739,7 @@ export async function manageDeltaTestnetGrid({
       qty: filledPosition.qty,
       product,
       riskBudget: adjusted.riskBudget,
+      side: adjusted.side,
       feeRate: adjusted.feeRate,
       slippageRate: adjusted.slippageRate,
       minStopDistancePct: adjusted.minStopDistancePct
@@ -1806,6 +1768,7 @@ export async function manageDeltaTestnetGrid({
       id: executionClientId,
       bridgeExecutionId: executionClientId,
       symbol,
+      side: text(filledPosition.side).toUpperCase(),
       levelIndex: n(candidate.levelIndex),
       entryPrice: entryFill,
       targetPrice: verifiedTarget,
@@ -1832,7 +1795,7 @@ export async function manageDeltaTestnetGrid({
       executionMode: 'DELTA_TESTNET', orderId: String(orderId)
     }, at);
     await database.log('INFO', 'Delta Testnet Grid entry filled with exchange bracket protection verified', {
-      symbol, side: 'BUY', qty: n(filledPosition.qty), entry: entryFill,
+      symbol, side: adjusted.side, qty: n(filledPosition.qty), entry: entryFill,
       stop: verifiedStop, target: verifiedTarget, orderId: String(orderId),
       clientOrderId: executionClientId, gridLevel: n(candidate.levelIndex) + 1,
       riskUsd: state.openRiskUsd, rewardRiskRatio: fillAssessment.rewardRiskRatio
