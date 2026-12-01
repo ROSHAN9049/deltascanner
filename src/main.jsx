@@ -27,6 +27,7 @@ const tabs = [
 ];
 const num = v => Number.isFinite(+v) ? +v : 0;
 const pct = v => { const n = safeNum(v); return n === null ? '—' : (n >= 0 ? '+' : '') + n.toFixed(2) + '%'; };
+const STRATEGY_START_DATE = '2026-12-01'; // Fresh Testnet strategy-performance baseline (IST)
 const USD_INR_RATE = Math.max(1, Number(import.meta.env.VITE_USD_INR_RATE || 96.83));
 const money = v => { const n = safeNum(v); return n === null ? '—' : '₹' + (n * USD_INR_RATE).toLocaleString('en-IN', { maximumFractionDigits: 2 }); };
 const price = v => { const n = safeNum(v); return n === null ? '—' : n.toLocaleString('en-IN', { maximumFractionDigits: 8 }); };
@@ -205,9 +206,13 @@ function App() {
   const positions = Array.isArray(state?.deltaTestnetPositions) ? state.deltaTestnetPositions : [];
   const accountDataProtected = state?.accountDataProtected === true;
   const tradeHistoryComplete = state?.deltaTestnetTradeRowCount != null && Number(state.deltaTestnetTradeRowCount) === trades.length;
-  const signalRows = Array.isArray(state?.signalCache)
+  const strategyStartMs = Date.parse(STRATEGY_START_DATE + 'T00:00:00+05:30');
+  const signalRows = (Array.isArray(state?.signalCache)
     ? state.signalCache
-    : Array.isArray(state?.signals) ? state.signals : [];
+    : Array.isArray(state?.signals) ? state.signals : []).filter(row => {
+      const capturedAt = Date.parse(row?.captured_at || row?.updated_at || row?.created_at || '');
+      return Number.isFinite(capturedAt) && capturedAt >= strategyStartMs;
+    });
   const optionCache = Array.isArray(state?.optionCache) ? state.optionCache : [];
   const optionsTradePositions = Array.isArray(state?.optionsTradePositions) ? state.optionsTradePositions : [];
   const optionsTradeOrders = Array.isArray(state?.optionsTradeOrders) ? state.optionsTradeOrders : [];
@@ -496,7 +501,7 @@ function App() {
     
     
     {tab === 'positions' && <DeltaTestnetPositions rows={positions} accountDataProtected={accountDataProtected} mode={executionCoverage?.deltaExecutionMode || 'disabled'} />}
-    {tab === 'trade-history' && <><UnifiedTradeHistory futuresTrades={trades} optionPositions={optionsTradePositions} optionOrders={optionsTradeOrders} fillRows={fillRows} deltaOrders={deltaTestnetOrders} accountDataProtected={accountDataProtected} futuresComplete={tradeHistoryComplete} optionsComplete={state?.optionsTradeHistoryComplete === true} fillComplete={state?.deltaTestnetFillHistoryComplete === true} /><PNL trades={trades} settings={settings} accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} tradeRowCount={state?.deltaTestnetTradeRowCount ?? null} fillSyncState={state?.deltaTestnetFillSyncState || null} fillCount={state?.deltaTestnetFillCount ?? null} walletSyncState={state?.deltaTestnetWalletTransactionSyncState || null} walletTransactionCount={state?.deltaTestnetWalletTransactionCount ?? null} /></>}
+    {tab === 'trade-history' && <><UnifiedTradeHistory futuresTrades={trades} optionPositions={optionsTradePositions} optionOrders={optionsTradeOrders} fillRows={fillRows} deltaOrders={deltaTestnetOrders} accountDataProtected={accountDataProtected} futuresComplete={tradeHistoryComplete} optionsComplete={state?.optionsTradeHistoryComplete === true} fillComplete={state?.deltaTestnetFillHistoryComplete === true} defaultFromDate={STRATEGY_START_DATE} /><PNL trades={trades} settings={settings} accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} tradeRowCount={state?.deltaTestnetTradeRowCount ?? null} fillSyncState={state?.deltaTestnetFillSyncState || null} fillCount={state?.deltaTestnetFillCount ?? null} walletSyncState={state?.deltaTestnetWalletTransactionSyncState || null} walletTransactionCount={state?.deltaTestnetWalletTransactionCount ?? null} /></>}
     
     
     {tab === 'testnet' && <Testnet settings={settings} health={health} currentOpenPositionCount={state?.deltaTestnetOpenPositionCount ?? null} accountDataProtected={accountDataProtected} />}
@@ -1101,8 +1106,8 @@ function PNL({
   tradeRowCount = null, fillSyncState = null, fillCount = null,
   walletSyncState = null, walletTransactionCount = null
 }) {
-  const [period, setPeriod] = useState('ALL');
-  const [fromDate, setFromDate] = useState('');
+  const [period, setPeriod] = useState('CUSTOM');
+  const [fromDate, setFromDate] = useState(STRATEGY_START_DATE);
   const [toDate, setToDate] = useState('');
   if (accountDataProtected) return <Panel title="PNL · Protected"><div className="lockedText">Private Delta Testnet P&amp;L and account values are hidden. Enter ENGINE_SECRET in Settings to inspect them.</div></Panel>;
 
@@ -1189,8 +1194,8 @@ function PNL({
   </>;
 }
 function Analytics({ trades = [], accountDataProtected = false, tradesComplete = false, tradeRowCount = null }) {
-  const [period, setPeriod] = useState('ALL');
-  const [fromDate, setFromDate] = useState('');
+  const [period, setPeriod] = useState('CUSTOM');
+  const [fromDate, setFromDate] = useState(STRATEGY_START_DATE);
   const [toDate, setToDate] = useState('');
   if (accountDataProtected) return <Panel title="Analytics · Protected"><div className="lockedText">Delta Testnet trade analytics are private. Enter ENGINE_SECRET in Settings to view them.</div></Panel>;
   const periodTrades = filterDeltaTradesByPeriod(trades, period, fromDate, toDate);
