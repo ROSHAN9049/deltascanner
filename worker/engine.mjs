@@ -3717,7 +3717,6 @@ export class DeltaEngine {
         ? hourlyTrendForCandles(this.getCandles(ticker.symbol, '1h'))
         : { trend: 'UNKNOWN', ema50: null, ema200: null, candles: 0 };
       applyStrictVolumeGate(applyHourlyTrendGate(momShadow, hourlyTrend));
-      applyStrictVolumeGate(applyHourlyTrendGate(scalpShadow, hourlyTrend));
       normalizationUniverses.MOMENTUM.push(momShadow);
       normalizationUniverses.SCALPING.push(scalpShadow);
       if (adaptiveShadowEnabled) {
@@ -3776,19 +3775,7 @@ export class DeltaEngine {
         btcOverrideVolumeMin: n(settings.btc_override_volume_min || 1.5)
       });
       const scalp = analyse(ticker, p, c1, c5, c15, btc5, btc15, 'SCALPING', {
-        minStopPct: n(settings.scalping_sl_min_pct || 0.75),
-        rr: n(settings.scalping_rr || 2.0),
-        normalizedScore: scalpNormalizedScore,
-        volumeMin: isDemoTestnetTuning ? 0.65 : n(settings.volume_min || 1.25),
-        normalizedScoreMin: isDemoTestnetTuning ? 70 : 80,
-        relaxedTrend: isDemoTestnetTuning,
-        antiChasePct: n(settings.anti_chase_pct || 15),
-        rangeAtrMax: n(settings.range_atr_max || 3.0),
-        emaDistanceMax: n(settings.ema_distance_max || 2.5),
-        spreadMaxPct: n(settings.spread_max_pct || 0.35),
-        costGateRatio: 0.25,
-        btcOverrideScoreMin: n(settings.btc_override_score_min || 90),
-        btcOverrideVolumeMin: n(settings.btc_override_volume_min || 1.5)
+        normalizedScore: scalpNormalizedScore
       });
       const hourlyRefreshFresh = Date.now() - (this.hourlyCandleRefreshAt.get(ticker.symbol) || 0) <= 20 * 60 * 1000;
       const hourlyTrend = hourlyRefreshFresh
@@ -4440,10 +4427,10 @@ export class DeltaEngine {
         const canonicalStrategy = String(canonical?.strategy || '').toUpperCase();
         const entryClientId = String(canonical?.client_order_id || '').toUpperCase();
         const engineClientIdStrategy = entryClientId.startsWith('DDM-') ? 'MOMENTUM'
-          : entryClientId.startsWith('DDS-') ? 'SCALPING' : null;
+          : (entryClientId.startsWith('DDS-') || entryClientId.startsWith('DDN-')) ? 'SCALPING' : null;
         if (!canonical?.id || !['MOMENTUM', 'SCALPING'].includes(canonicalStrategy) ||
             engineClientIdStrategy !== canonicalStrategy) {
-          throw new Error('Existing position lacks a verified DDM/DDS Engine entry identity; reversal blocked');
+          throw new Error('Existing position lacks a verified DDM/DDS/DDN Engine entry identity; reversal blocked');
         }
         const trackedPosition = {
           ...canonical,
@@ -4558,7 +4545,8 @@ export class DeltaEngine {
         return false;
       }
       const stableMinute = signalMinute.toString(36);
-      const entryCid = (strategy === 'MOMENTUM' ? 'DDM-' : 'DDS-') +
+      const entryPrefix = strategy === 'MOMENTUM' ? 'DDM-' : strategy === 'SCALPING' ? 'DDN-' : 'DDS-';
+      const entryCid = entryPrefix +
         String(signal.symbol || '').toUpperCase().slice(0, 10) + '-' + stableMinute;
       const priorTestnetOrders = await db.select(
         'dd_orders',
@@ -4921,7 +4909,7 @@ export class DeltaEngine {
       const candidates = allOrders.filter(o => String(o.product_symbol || o.symbol) === symbol);
       const engineOrder = candidates.find(o => {
         const cid = String(o.client_order_id || '');
-        return /^(DDM|DDS|DDO)-/.test(cid) && o.reduce_only !== true;
+        return /^(DDM|DDS|DDN|DDO)-/.test(cid) && o.reduce_only !== true;
       });
       if (engineOrder) {
         const cid = String(engineOrder.client_order_id);

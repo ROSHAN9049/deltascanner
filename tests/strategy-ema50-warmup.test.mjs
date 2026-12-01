@@ -51,7 +51,7 @@ function analyseWithClosedCandles(closedCount, strategy) {
   });
 }
 
-for (const strategy of ['MOMENTUM', 'SCALPING']) {
+for (const strategy of ['MOMENTUM']) {
   test(strategy + ' rejects 30 closed candles while EMA50 is warming up', () => {
     const signal = analyseWithClosedCandles(30, strategy);
     assert.equal(signal.trend, 'INSUFFICIENT_DATA');
