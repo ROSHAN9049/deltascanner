@@ -624,7 +624,6 @@ export async function executeTrailingGridShift({
     if (residualExposure.some(position => !openRowsBySymbol.get(text(position.symbol).toUpperCase()))) {
       throw new Error('Unowned exposure appeared during trailing shift; no positions were modified');
     }
-    const closeSymbols = [];
     const oldConfigMap = settings.grid_symbol_configs && typeof settings.grid_symbol_configs === 'object'
       ? settings.grid_symbol_configs : {};
     const nextConfigMap = { ...oldConfigMap };
@@ -689,7 +688,7 @@ export async function executeTrailingGridShift({
         shiftCountInLastHour: nextShiftTimestamps.length, realizedPnlVerified: false, orderRoutingAttempted: true
       }
     ).catch(() => {});
-    return { ok: true, shifted: true, state, event, closedGridSymbols: closeSymbols };
+    return { ok: true, shifted: true, state, event, retainedBracketedPositions: residualExposure.length };
   } catch (error) {
     return fail('GRID_TRAILING_SHIFT_UNCONFIRMED', error);
   }
