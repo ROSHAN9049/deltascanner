@@ -1,6 +1,6 @@
 -- Free-tier retention backstop: runs independently of the worker process.
 -- Allowlist: dd_signals=14 days; dd_engine_logs/dd_option_cache=3 days.
--- dd_iv_history retention is deliberately deferred. dd_trades, dd_fills and
+-- dd_iv_history is permanently excluded: preserve all IV observations without retention. dd_trades, dd_fills and
 -- dd_delta_positions are protected by the allowlist and are never retention targets.
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
 
