@@ -30,7 +30,7 @@ test('rotation ledger materializer uses the batched idempotent cleanup helper', 
 
 test('engine-state API uses a short-lived cache split by authorization scope', async () => {
   const api = await readFile(new URL('../api/engine/state.js', import.meta.url), 'utf8');
-  assert.match(api, /createTtlSingleFlightCache\(\{ ttlMs: 15_000 \}\)/);
+  assert.match(api, /createTtlSingleFlightCache\(\{ ttlMs: 30_000 \}\)/);
   assert.match(api, /privateDataAuthorized \? 'private' : 'public'/);
   assert.match(api, /engineStateCache\.get\(cacheKey, async \(\) =>/);
   assert.match(api, /staleIfErrorMs: 120_000/);

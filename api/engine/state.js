@@ -7,7 +7,7 @@ import { createEngineSessionCookie, hasEngineAccess, isEngineSessionValid } from
 import { createTtlSingleFlightCache } from '../../server/request-cache.js';
 
 // Coalesce frequent dashboard state refreshes without sharing private account data.
-const engineStateCache = createTtlSingleFlightCache({ ttlMs: 15_000 });
+const engineStateCache = createTtlSingleFlightCache({ ttlMs: 30_000 });
 
 
 async function readDashboardRows(table, query) {
@@ -108,6 +108,7 @@ export default async function handler(req, res) {
       deltaTestnetOrderCount,
       deltaTestnetTradeRows,
       deltaTestnetTradeRowCount,
+      deltaTestnetFillRows,
       deltaTestnetClosedTodayRows,
       deltaTestnetClosedTodayCount,
       deltaTestnetFillSyncStateRows,
@@ -125,6 +126,7 @@ export default async function handler(req, res) {
           count('dd_orders', 'order_type=eq.delta_testnet_order&select=id').catch(() => null),
           select('dd_trades', 'or=(result.is.null,result.neq.SUPERSEDED)&order=closed_at.desc&limit=500').catch(() => []),
           count('dd_trades', 'or=(result.is.null,result.neq.SUPERSEDED)&select=id').catch(() => null),
+          select('dd_fills', 'order=created_at.desc&limit=1000').catch(() => []),
           select('dd_delta_positions', 'status=in.(CLOSED,CLOSED_EXTERNALLY)&closed_at=gte.' + todayStartQuery + '&select=status,realized_pnl,realized_pnl_verified&order=closed_at.desc&limit=1000').catch(() => []),
           count('dd_delta_positions', 'status=in.(CLOSED,CLOSED_EXTERNALLY)&closed_at=gte.' + todayStartQuery + '&select=id').catch(() => null),
           select('dd_delta_fill_sync_state', 'id=eq.1&limit=1').catch(() => []),
@@ -132,7 +134,7 @@ export default async function handler(req, res) {
           select('dd_wallet_transaction_sync_state', 'id=eq.1&limit=1').catch(() => []),
           count('dd_wallet_transactions', 'select=id').catch(() => null)
         ])
-      : [[], { rows: [], available: false }, { rows: [], available: false }, { rows: [], available: false }, null, [], null, [], null, [], null, [], null, [], null];
+      : [[], { rows: [], available: false }, { rows: [], available: false }, { rows: [], available: false }, null, [], null, [], null, [], [], null, [], null, [], null];
 
     const dataAvailability = {
       signals: signalsResult.available,
@@ -260,6 +262,9 @@ export default async function handler(req, res) {
       deltaTestnetOrderCount: deltaTestnetOrderCount == null ? null : Number(deltaTestnetOrderCount),
       deltaTestnetTrades,
       deltaTestnetTradeRowCount: deltaTestnetTradeRowCount == null ? null : Number(deltaTestnetTradeRowCount),
+      deltaTestnetFillRows: Array.isArray(deltaTestnetFillRows) ? deltaTestnetFillRows : [],
+      deltaTestnetFillHistoryComplete: privateDataAuthorized === true && deltaTestnetFillCount != null &&
+        Number(deltaTestnetFillCount) === (Array.isArray(deltaTestnetFillRows) ? deltaTestnetFillRows.length : 0),
       deltaTestnetFillSyncState: Array.isArray(deltaTestnetFillSyncStateRows) ? deltaTestnetFillSyncStateRows[0] || null : null,
       deltaTestnetFillCount: deltaTestnetFillCount == null ? null : Number(deltaTestnetFillCount),
       deltaTestnetWalletTransactionSyncState: Array.isArray(deltaTestnetWalletSyncStateRows)

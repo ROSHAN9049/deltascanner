@@ -5,7 +5,7 @@ import { apiUrl } from './api-url.js';
 import { indiaDateKey } from './date-utils.js';
 import { filterDeltaTradesByPeriod } from './delta-pnl-period.js';
 import GridStrategy from './GridStrategy.jsx';
-import OptionsTradeHistory from './OptionsTradeHistory.jsx';
+import UnifiedTradeHistory from './UnifiedTradeHistory.jsx';
 import { DEFAULT_VISIBLE_MARKET_LIMIT, selectOpenPositionSymbols, selectVisibleMarketRows, selectVisibleSignalRows } from './market-view.js';
 import { assessDeltaRange, fmtMultiplier, fmtPrice as fmtRawPrice, fmtRsi, safeNum } from './formatters.js';
 import { blockersDisplay, gateTooltip } from './gate-result.js';
@@ -18,8 +18,8 @@ import { isManualOverrideAllowed, isManualOverrideOptionCandidate } from './opti
 import { formatHealthAge, formatLeaseRemaining, formatRetentionLastRun, getEmergencyStopTooltip, getGlobalPositionCapDisplay, getWorkerStatusDisplay, getExchangeHealthDisplay } from './worker-status-display.js';
 
 const tabs = [
-  ['dashboard','Dashboard'],['rotation','Profit Rotation'],['momentum','Momentum'],['momentum-history','Mom History'],
-  ['scalping','Scalping'],['grid','Grid Strategy'],['scalp-history','Scalp History'],['options','Options'],['options-trade-history','Options Trade History'],['positions','Positions'],['delta-testnet-positions','Delta Testnet Positions'],['trade-history','Trade History'],
+  ['dashboard','Dashboard'],['rotation','Profit Rotation'],['momentum','Momentum'],
+  ['scalping','Scalping'],['grid','Grid Strategy'],['options','Options'],['positions','Positions'],['delta-testnet-positions','Delta Testnet Positions'],['trade-history','Trade History'],
   ['pnl','PNL'],
   // Paper Trading: placeholder only, not implemented.
   // Hidden until a real simulation engine exists.
@@ -195,13 +195,15 @@ function App() {
     }
   };
 
-  useEffect(() => { void load(); const id = setInterval(() => { void load(); }, 10000); return () => clearInterval(id); }, [load]);
+  // Dashboard refresh is slower than the worker scan cadence; engine state is independently single-flight cached.
+  useEffect(() => { void load(); const id = setInterval(() => { void load(); }, 15000); return () => clearInterval(id); }, [load]);
   useEffect(() => { const id = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(id); }, []);
 
   const settings = state?.settings && typeof state.settings === 'object' && !Array.isArray(state.settings) ? state.settings : {};
   const emergencyStopKnown = typeof settings.emergency_stop === 'boolean';
   const emergencyStopActive = emergencyStopKnown && settings.emergency_stop === true;
   const trades = Array.isArray(state?.deltaTestnetTrades) ? state.deltaTestnetTrades : [];
+  const fillRows = Array.isArray(state?.deltaTestnetFillRows) ? state.deltaTestnetFillRows : [];
   const positions = Array.isArray(state?.deltaTestnetPositions) ? state.deltaTestnetPositions : [];
   const accountDataProtected = state?.accountDataProtected === true;
   const tradeHistoryComplete = state?.deltaTestnetTradeRowCount != null && Number(state.deltaTestnetTradeRowCount) === trades.length;
@@ -488,15 +490,12 @@ function App() {
     {tab === 'dashboard' && <Dashboard market={market} settings={settings} health={health} positions={positions} accountDataProtected={accountDataProtected} signals={signals} activity={state?.activity || null} deltaTestnetOpenPositionCount={state?.deltaTestnetOpenPositionCount ?? null} deltaTestnetOrders={deltaTestnetOrders} deltaTestnetOrderCount={state?.deltaTestnetOrderCount ?? null} deltaTestnetClosedTodayCount={state?.deltaTestnetClosedTodayCount ?? null} deltaTestnetClosedTodayPnl={state?.deltaTestnetClosedTodayPnl ?? null} deltaTestnetClosedTodayPnlComplete={state?.deltaTestnetClosedTodayPnlComplete === true} executionCoverage={executionCoverage} routeContext={dashboardRouteContext} onInspect={setInspect} inspect={selected} logs={logs} latestOrderLatencyMs={latestOrderLatencyMs ?? null} latestOrderSlippageBps={latestOrderSlippageBps ?? null} orderTelemetry={Array.isArray(orderTelemetry) ? orderTelemetry : []} />}
     {tab === 'rotation' && <Rotation ledger={rotationLedger} accountDataProtected={accountDataProtected} ledgerComplete={rotationLedgerComplete} ledgerRowCount={state?.ledgerRowCount ?? null} fillSyncState={state?.deltaTestnetFillSyncState || null} fillCount={state?.deltaTestnetFillCount ?? null} />}
     {tab === 'momentum' && <EngineView engine="MOMENTUM" signals={signals} entrySafetyBlocked={routeSafetyBlocked} entrySafetyReason={routeSafetyReason} openPositionSymbols={openPositionSymbols} />}
-    {tab === 'momentum-history' && <TradeHistory trades={trades.filter(t => t.strategy === 'MOMENTUM')} title="Momentum History" strategy="MOMENTUM" accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} />}
     {tab === 'scalping' && <EngineView engine="SCALPING" signals={signals} entrySafetyBlocked={routeSafetyBlocked} entrySafetyReason={routeSafetyReason} openPositionSymbols={openPositionSymbols} />}
     {tab === 'grid' && <GridStrategy settings={settings} market={market} busy={busy} mutate={mutate} accountDataProtected={accountDataProtected} gridEntrySafety={executionCoverage?.gridEntrySafety || null} executionMode={executionCoverage?.deltaExecutionMode || 'disabled'} testnetDiagnostics={executionCoverage?.gridTestnetDiagnostics || null} apiGridExecutionAllowed={executionCoverage?.gridExecutionAllowed === true} apiGridTrailingEnvironmentEnabled={executionCoverage?.gridTrailingEnvironmentEnabled === true} workerGridAutoRangeEnvironmentEnabled={executionCoverage?.workerGridAutoRangeEnvironmentEnabled ?? null} workerGridAutoRangeHeartbeatFresh={executionCoverage?.workerGridAutoRangeHeartbeatFresh === true} apiGridSymbols={executionCoverage?.gridRequestedSymbolPool || executionCoverage?.gridSymbols || []} apiGridRejectedPoolSymbols={executionCoverage?.gridRejectedPoolSymbols || []} apiGridMaxConcurrentSymbols={executionCoverage?.gridMaxConcurrentSymbols ?? 2} />}
-    {tab === 'options-trade-history' && <OptionsTradeHistory positions={optionsTradePositions} orders={optionsTradeOrders} accountDataProtected={accountDataProtected} complete={state?.optionsTradeHistoryComplete === true} />}
     {tab === 'options' && <OptionsView settings={settings} optionCache={optionCache} executionCoverage={state?.executionCoverage || null} apiHealth={health} accountDataProtected={accountDataProtected} optionsBusy={optionsBusy} onPreview={requestOptionsPreview} />}
-    {tab === 'scalp-history' && <TradeHistory trades={trades.filter(t => t.strategy === 'SCALPING')} title="Scalping History" strategy="SCALPING" accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} />}
     {tab === 'positions' && <Positions rows={positions} accountDataProtected={accountDataProtected} />}
     {tab === 'delta-testnet-positions' && <DeltaTestnetPositions rows={state?.deltaTestnetPositions || []} accountDataProtected={accountDataProtected} mode={executionCoverage?.deltaExecutionMode || 'disabled'} />}
-    {tab === 'trade-history' && <TradeHistory trades={trades} title="Trade History · Delta Testnet Ledger" accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} />}
+    {tab === 'trade-history' && <UnifiedTradeHistory futuresTrades={trades} optionPositions={optionsTradePositions} optionOrders={optionsTradeOrders} fillRows={fillRows} deltaOrders={deltaTestnetOrders} accountDataProtected={accountDataProtected} futuresComplete={tradeHistoryComplete} optionsComplete={state?.optionsTradeHistoryComplete === true} fillComplete={state?.deltaTestnetFillHistoryComplete === true} />}
     {tab === 'pnl' && <PNL trades={trades} settings={settings} accountDataProtected={accountDataProtected} tradesComplete={tradeHistoryComplete} tradeRowCount={state?.deltaTestnetTradeRowCount ?? null} fillSyncState={state?.deltaTestnetFillSyncState || null} fillCount={state?.deltaTestnetFillCount ?? null} walletSyncState={state?.deltaTestnetWalletTransactionSyncState || null} walletTransactionCount={state?.deltaTestnetWalletTransactionCount ?? null} />}
     {tab === 'paper' && <Panel title="Paper Trading"><div className="lockedText">Scanner is signal-only. Paper execution is not enabled. Direct orders are restricted to Delta Exchange Testnet.</div></Panel>}
     {tab === 'testnet' && <Testnet settings={settings} health={health} currentOpenPositionCount={state?.deltaTestnetOpenPositionCount ?? null} accountDataProtected={accountDataProtected} />}
@@ -1080,16 +1079,6 @@ function Positions({ rows = [], accountDataProtected = false }) {
 }
 function HistoryEmptyState({ engine }) {
  return <div className="lockedText"><b>NO VERIFIED CLOSED TRADE RECORDS — {String(engine||'TRADE').toUpperCase()}</b><p>Data source: verified Delta Testnet close records returned by the Testnet worker.</p><p>Status: Waiting for a verified Delta Testnet close record.</p><p className="muted">No estimated or fabricated trades are shown when close history is unavailable.</p></div>;
-}
-function TradeHistory({ trades = [], title, strategy = undefined, accountDataProtected = false, tradesComplete = false }) {
- if(accountDataProtected) return <Panel title={title}><div className="lockedText">Closed-trade records are private and currently locked. Enter ENGINE_SECRET in Settings to view history.</div></Panel>;
- const engine=String(title||'Trade History').split('·')[0].replace(/history/i,'').trim()||'Trade';
- const list=(Array.isArray(trades)?trades:[]).filter(row=>!strategy||String(row?.strategy||'').toUpperCase()===String(strategy).toUpperCase());
- return <Panel title={title}>{!tradesComplete?<div className="lockedText">Delta Testnet closed-trade history is unavailable or incomplete. Aggregate totals may therefore be incomplete.</div>:null}
- <div className="tablewrap"><table><thead><tr><th>TIME</th><th>COIN</th><th>MODE</th><th>STRATEGY</th><th>SIDE</th><th>ENTRY</th><th>EXIT</th><th>QTY</th><th>REALIZED</th><th>FUNDING</th><th>FEES</th><th>NET</th><th>PNL%</th><th>R</th><th>EXIT REASON</th><th>RESULT</th></tr></thead><tbody>
- {list.map(t=><tr key={t.execution_id}><td>{t.closed_at?new Date(t.closed_at).toLocaleString('en-IN'):'—'}</td><td className="symbol">{t.symbol||'—'}</td><td>DELTA TESTNET</td><td>{t.strategy||'—'}</td><td className={t.side==='BUY'?'up':t.side==='SELL'?'down':'muted'}>{t.side||'—'}</td><td>{t.entry_price==null?'—':price(t.entry_price)}</td><td>{t.exit_price==null?'—':price(t.exit_price)}</td><td>{t.qty==null?'—':fmtQty(t.qty)}</td><td>{t.gross_pnl_verified===true&&safeNum(t.exchange_realized_pnl??t.gross_pnl)!==null?money(t.exchange_realized_pnl??t.gross_pnl):'—'}</td><td>{t.funding_verified===true&&safeNum(t.realized_funding)!==null?money(t.realized_funding):'—'}</td><td>{t.fees_verified===true&&safeNum(t.fees)!==null?money(t.fees):'—'}</td><td className={t.net_pnl_verified!==true||safeNum(t.net_pnl)===null?'muted':safeNum(t.net_pnl)>=0?'up':'down'}>{t.net_pnl_verified===true&&safeNum(t.net_pnl)!==null?money(t.net_pnl):'—'}</td><td>{t.net_pnl_verified===true&&t.pnl_pct!=null?pct(t.pnl_pct):'—'}</td><td>{safeNum(t.r_multiple)===null?'—':safeNum(t.r_multiple).toFixed(2)}</td><td>{t.exit_reason||'—'}</td><td>{t.status === 'CLOSED_EXTERNALLY' ? <span className="badge muted" title="Reconciled against Delta Testnet REST. Net P&L is not published without verified close and fee evidence.">CLOSED EXTERNALLY · P&amp;L NOT VERIFIED</span> : t.net_pnl_verified === true ? (t.result || '—') : (String(t.result||'').includes('NET UNVERIFIED') ? t.result : 'NET UNVERIFIED')}</td></tr>)}
- {!list.length?<tr><td colSpan={16}><HistoryEmptyState engine={engine}/></td></tr>:null}
- </tbody></table></div></Panel>;
 }
 function DeltaPnlPeriodControls({ period, setPeriod, fromDate, setFromDate, toDate, setToDate }) {
   const periodLabel = period === 'TODAY' ? 'Today (IST)'
