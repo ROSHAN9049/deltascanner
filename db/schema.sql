@@ -391,3 +391,20 @@ alter table public.dd_settings add column if not exists grid_max_drawdown_pct nu
 alter table public.dd_settings add column if not exists grid_momentum_pause_pct numeric not null default 2.5;
 alter table public.dd_settings add column if not exists grid_reduce_after_losses boolean not null default true;
 alter table public.dd_settings add column if not exists grid_state jsonb not null default '{"version":1,"status":"OFF","positions":[],"trades":[],"events":[],"realizedPnl":0,"dayPnl":0,"dayStartEquity":0,"strategyStartEquity":0,"highWaterEquity":0,"consecutiveLosses":0,"pausedReason":null,"lastPrice":0,"currentPrice":0,"unrealizedPnl":0,"currentEquity":0,"drawdownPct":0,"openRiskUsd":0,"tradeDate":null,"lastTickAt":null,"wasEnabled":false,"momentum":{"paused":false,"direction":"NONE","movePct":0,"retracementPct":0}}'::jsonb;
+
+-- Sniper Scalping daily risk controls; execution remains disabled by default.
+alter table public.dd_settings
+  add column if not exists sniper_daily_entry_cap integer not null default 1
+    check (sniper_daily_entry_cap between 1 and 2),
+  add column if not exists sniper_daily_loss_limit_pct numeric not null default 2
+    check (sniper_daily_loss_limit_pct > 0 and sniper_daily_loss_limit_pct <= 2);
+
+create table if not exists public.dd_sniper_daily_risk (
+  trade_date date primary key,
+  start_equity numeric not null check (start_equity >= 0),
+  entries_reserved integer not null default 0 check (entries_reserved >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.dd_sniper_daily_risk enable row level security;
+
