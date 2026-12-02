@@ -2,7 +2,7 @@ begin;
 
 alter table public.dd_settings
   add column if not exists sniper_daily_entry_cap integer not null default 1
-    check (sniper_daily_entry_cap between 1 and 2),
+    check (sniper_daily_entry_cap between 1 and 20),
   add column if not exists sniper_daily_loss_limit_pct numeric not null default 2
     check (sniper_daily_loss_limit_pct > 0 and sniper_daily_loss_limit_pct <= 2);
 
