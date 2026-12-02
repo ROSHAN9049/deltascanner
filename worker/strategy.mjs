@@ -456,6 +456,7 @@ function roundToTick(v, tick) {
   if (!tick || !Number.isFinite(v)) return v;
   return Math.round(v / tick) * tick;
 }
+export { roundToTick };
 export function analyse(ticker, product, c1, c5, c15, btc5, btc15, strategy, cfg) {
   if (strategy === 'SCALPING') {
     return analyseSniperScalping({ ticker, product, c1, c5, cfg, ema, closed, roundToTick });
