@@ -3235,6 +3235,16 @@ export class DeltaEngine {
 
   async insertSignalHistoryRow(row) {
     this.dedupTotalCandidates += 1;
+    // dd_signals.product_id is NOT NULL. In Testnet mode, public Options
+    // contracts without a verified Testnet catalogue match are deliberately
+    // PAPER_ONLY and have no safe execution product_id. Keep those candidates
+    // in dd_option_cache, whose product_id is nullable, but never insert a
+    // fabricated/null product reference into signal history.
+    const productId = Number(row?.product_id);
+    if (!Number.isSafeInteger(productId) || productId <= 0) {
+      this.dedupSkippedCount += 1;
+      return false;
+    }
     if (this.signalHistoryWritesPaused) {
       this.dedupSkippedCount += 1;
       return false;
