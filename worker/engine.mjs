@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import WebSocket from 'ws';
 import { CONFIG } from '../server/config.js';
 import { DeltaAdapter } from './delta-adapter.mjs';
-import { analyse, analyseOption, trimDetails, atr as calculateAtr, calculateNormalizedScores } from './strategy.mjs';
+import { analyse, analyseOption, trimDetails, atr as calculateAtr, calculateNormalizedScores, ema as calculateEma, closed as closedCandles, roundToTick as roundPriceToTick } from './strategy.mjs';
+import { analyseSniperScalping } from './strategies/sniper-scalping.mjs';
 import { calculateLongOptionSizing, normalizeDeltaOptionTicker, parseDeltaOptionSymbol, selectOptionContractsForScan } from './execution/delta-options-policy.mjs';
 import * as db from '../server/db.js';
 import { indiaDateKey } from '../src/date-utils.js';
@@ -440,7 +441,7 @@ export class DeltaEngine {
   }
 
   async loadSettings() {
-    const rows = await db.select('dd_settings', 'id=eq.1&select=id,enabled,auto_trade,emergency_stop,guarded_auto_enabled,momentum_enabled,scalping_enabled,guarded_estop_active,continuous_mode,max_open_positions,risk_pct,max_leverage,momentum_sl_min_pct,scalping_sl_min_pct,momentum_rr,scalping_rr,tp1_r,tp1_pct,max_hold_minutes,trail_r,score_min,options_enabled,options_buy_enabled,options_sell_enabled,options_buy_min_delta,options_buy_max_delta,options_sell_min_delta,options_sell_max_delta,options_min_oi,options_min_volume,options_max_spread_pct,options_min_days_to_expiry,options_max_days_to_expiry,options_buy_stop_pct,options_buy_tp1_pct,options_buy_tp_pct,options_max_risk_pct,options_max_open_positions,options_sell_defined_risk_only,options_execution_enabled,options_updated_at,last_tick_at,updated_at,grid_enabled,grid_symbol,grid_upper_price,grid_lower_price,grid_levels_count,grid_max_positions,grid_risk_per_trade_pct,grid_daily_loss_pct,grid_max_drawdown_pct,grid_momentum_pause_pct,grid_reduce_after_losses,grid_state,max_momentum_positions,max_scalping_positions,max_grid_positions,max_options_positions,grid_symbol_configs,grid_trailing_enabled,adaptive_volatility_shadow_enabled,options_iv_rank_buy_max,options_iv_rank_sell_min,options_daily_loss_limit_pct,exit_lifecycle_deploy_boundary_utc,guarded_auto_enabled,momentum_enabled,scalping_enabled,guarded_estop_active');
+    const rows = await db.select('dd_settings', 'id=eq.1&select=id,enabled,auto_trade,emergency_stop,guarded_auto_enabled,momentum_enabled,scalping_enabled,guarded_estop_active,continuous_mode,max_open_positions,risk_pct,max_leverage,momentum_sl_min_pct,scalping_sl_min_pct,momentum_rr,scalping_rr,tp1_r,tp1_pct,max_hold_minutes,trail_r,score_min,options_enabled,options_buy_enabled,options_sell_enabled,options_buy_min_delta,options_buy_max_delta,options_sell_min_delta,options_sell_max_delta,options_min_oi,options_min_volume,options_max_spread_pct,options_min_days_to_expiry,options_max_days_to_expiry,options_buy_stop_pct,options_buy_tp1_pct,options_buy_tp_pct,options_max_risk_pct,options_max_open_positions,options_sell_defined_risk_only,options_execution_enabled,options_updated_at,last_tick_at,updated_at,grid_enabled,grid_symbol,grid_upper_price,grid_lower_price,grid_levels_count,grid_max_positions,grid_risk_per_trade_pct,grid_daily_loss_pct,grid_max_drawdown_pct,grid_momentum_pause_pct,grid_reduce_after_losses,grid_state,max_momentum_positions,max_scalping_positions,max_grid_positions,max_options_positions,grid_symbol_configs,grid_trailing_enabled,adaptive_volatility_shadow_enabled,options_iv_rank_buy_max,options_iv_rank_sell_min,options_daily_loss_limit_pct,exit_lifecycle_deploy_boundary_utc,guarded_auto_enabled,momentum_enabled,scalping_enabled,guarded_estop_active,sniper_daily_entry_cap,sniper_daily_loss_limit_pct');
     const settings = rows && rows[0] ? rows[0] : {};
     const estopActive = settings.emergency_stop === true || settings.guarded_estop_active === true;
     if (!estopActive) {
@@ -2134,6 +2135,53 @@ export class DeltaEngine {
     }
   }
 
+  async getSniperDailyRisk(settings, account) {
+    const tradeDate = today();
+    const nextDate = new Date(Date.parse(tradeDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+    const dayStart = new Date(tradeDate + 'T00:00:00+05:30').toISOString();
+    const dayEnd = new Date(nextDate + 'T00:00:00+05:30').toISOString();
+    const range = 'gte.' + encodeURIComponent(dayStart) + '&closed_at=lt.' + encodeURIComponent(dayEnd);
+    const createdRange = 'gte.' + encodeURIComponent(dayStart) + '&created_at=lt.' + encodeURIComponent(dayEnd);
+    try {
+      const [dailyRows, tradeRows, reservationRows, orderRows] = await Promise.all([
+        db.select('dd_sniper_daily_risk', 'trade_date=eq.' + tradeDate + '&select=start_equity,entries_reserved&limit=1'),
+        db.select('dd_trades', 'strategy=eq.SCALPING&closed_at=' + range + '&select=net_pnl&limit=1000'),
+        db.select('dd_guarded_auto_reservations', 'strategy=eq.SCALPING&created_at=' + createdRange + '&select=id&limit=1000'),
+        db.select('dd_orders', 'strategy=eq.SCALPING&created_at=' + createdRange + '&select=client_order_id,role&limit=1000')
+      ]);
+      const realizedPnl = (Array.isArray(tradeRows) ? tradeRows : [])
+        .reduce((sum, row) => sum + n(row.net_pnl), 0);
+      const daily = Array.isArray(dailyRows) ? dailyRows[0] : null;
+      const entriesUsed = Math.max(
+        Number(daily?.entries_reserved) || 0,
+        Array.isArray(reservationRows) ? reservationRows.length : 0,
+        Array.isArray(orderRows) ? orderRows.filter(row =>
+          String(row.role || '').toUpperCase() === 'ENTRY' ||
+          /^(DDN|DDS)-/i.test(String(row.client_order_id || ''))
+        ).length : 0
+      );
+      const startEquity = n(daily?.start_equity) > 0
+        ? n(daily.start_equity)
+        : Math.max(0, n(account?.equity) - realizedPnl);
+      return evaluateSniperDailyRisk({
+        entryCap: settings?.sniper_daily_entry_cap,
+        entriesUsed,
+        lossLimitPct: settings?.sniper_daily_loss_limit_pct,
+        startEquity,
+        realizedPnl
+      });
+    } catch (error) {
+      return {
+        allowed: false,
+        reason: 'SNIPER_DAILY_RISK_UNAVAILABLE',
+        detail: String(error?.message || error).slice(0, 220),
+        entriesUsed: null,
+        realizedPnl: null,
+        startEquity: null
+      };
+    }
+  }
+
   async riskGate(signal, strategy, account, settings, openPositions, trades, suppliedPositionCap = null, guardedAutoEnabled = false) {
     const reasons = [...(signal.blocked || [])];
     const continuous = settings.continuous_mode !== false;
@@ -2148,6 +2196,24 @@ export class DeltaEngine {
         Number.isFinite(normalizedScore) && normalizedScore >= 80;
       if (!normalizedScorePass) {
         reasons.push('Normalized score below 80 or unavailable');
+      }
+    }
+
+    if (strategy === 'SCALPING' && guardedAutoEnabled) {
+      const dailyRisk = await this.getSniperDailyRisk(settings, account);
+      if (!dailyRisk.allowed) {
+        reasons.push(dailyRisk.reason || 'SNIPER_DAILY_RISK_LIMIT');
+        await this.log('WARN', '[SniperRisk] Entry blocked by daily risk limits', {
+          symbol: signal?.symbol || null,
+          entriesUsed: dailyRisk.entriesUsed,
+          entryCap: Number(settings?.sniper_daily_entry_cap) || 1,
+          realizedPnl: dailyRisk.realizedPnl,
+          startEquity: dailyRisk.startEquity,
+          lossLimitPct: Number(settings?.sniper_daily_loss_limit_pct) || 2,
+          reason: dailyRisk.reason,
+          detail: dailyRisk.detail || null,
+          orderRoutingAttempted: false
+        }).catch(() => {});
       }
     }
 
@@ -3699,19 +3765,9 @@ export class DeltaEngine {
         btcOverrideScoreMin: n(settings.btc_override_score_min || 90),
         btcOverrideVolumeMin: n(settings.btc_override_volume_min || 1.5)
       });
-      const scalpShadow = analyse(ticker, product, c1, c5, c15, btc5, btc15, 'SCALPING', {
-        minStopPct: n(settings.scalping_sl_min_pct || 0.75),
-        rr: n(settings.scalping_rr || 2.0),
-        volumeMin: isDemoTestnetTuning ? 0.65 : n(settings.volume_min || 1.25),
-        normalizedScoreMin: isDemoTestnetTuning ? 70 : 80,
-        relaxedTrend: isDemoTestnetTuning,
-        antiChasePct: n(settings.anti_chase_pct || 15),
-        rangeAtrMax: n(settings.range_atr_max || 3.0),
-        emaDistanceMax: n(settings.ema_distance_max || 2.5),
-        spreadMaxPct: n(settings.spread_max_pct || 0.35),
-        costGateRatio: 0.25,
-        btcOverrideScoreMin: n(settings.btc_override_score_min || 90),
-        btcOverrideVolumeMin: n(settings.btc_override_volume_min || 1.5)
+      const scalpShadow = analyseSniperScalping({
+        ticker, product, c1, c5, cfg: {},
+        ema: calculateEma, closed: closedCandles, roundToTick: roundPriceToTick
       });
       const hourlyRefreshFresh = Date.now() - (this.hourlyCandleRefreshAt.get(ticker.symbol) || 0) <= 20 * 60 * 1000;
       const hourlyTrend = hourlyRefreshFresh
@@ -3775,8 +3831,9 @@ export class DeltaEngine {
         btcOverrideScoreMin: n(settings.btc_override_score_min || 90),
         btcOverrideVolumeMin: n(settings.btc_override_volume_min || 1.5)
       });
-      const scalp = analyse(ticker, p, c1, c5, c15, btc5, btc15, 'SCALPING', {
-        normalizedScore: scalpNormalizedScore
+      const scalp = analyseSniperScalping({
+        ticker, product: p, c1, c5, cfg: { normalizedScore: scalpNormalizedScore },
+        ema: calculateEma, closed: closedCandles, roundToTick: roundPriceToTick
       });
       const hourlyRefreshFresh = Date.now() - (this.hourlyCandleRefreshAt.get(ticker.symbol) || 0) <= 20 * 60 * 1000;
       const hourlyTrend = hourlyRefreshFresh
