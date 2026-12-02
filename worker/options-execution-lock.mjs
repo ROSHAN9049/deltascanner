@@ -15,6 +15,9 @@ export const OPTIONS_DATABASE_EXECUTION_LOCK_REASON =
 
 export function getOptionsExecutionMode(env = process.env) {
   const value = String(env?.OPTIONS_EXECUTION_MODE ?? 'disabled').trim().toLowerCase();
+  // Delta India Testnet is provisioned through Demo credentials and the
+  // dedicated Testnet REST host. Treat "testnet" as the Demo execution alias.
+  if (value === 'testnet') return 'demo';
   return ['disabled', 'demo', 'live'].includes(value) ? value : 'disabled';
 }
 
