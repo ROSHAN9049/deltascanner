@@ -160,8 +160,9 @@ export async function releaseGuardedAutoEntry({ clientOrderId, state = 'RELEASED
     (result && typeof result === 'object' && result.release_guarded_auto_entry === true);
 }
 
-// Persist only warnings/errors and explicit successful trade lifecycle events.
-// Heartbeats, polling, diagnostics and ordinary INFO/DEBUG remain console-only.
+// Persist warnings/errors, explicit successful trade lifecycle events, and the
+// worker heartbeat consumed by the dashboard's freshness/status indicator.
+// Other polling, diagnostics and ordinary INFO/DEBUG remain console-only.
 export async function log(level, message, data) {
   const normalized = String(level || '').trim().toUpperCase();
   const text = String(message || '');
@@ -170,6 +171,7 @@ export async function log(level, message, data) {
     data?.tradeSuccess === true ||
     /\b(TRADE_EXECUTED|TRADE_CLOSED|POSITION_OPENED|POSITION_CLOSED|ORDER_FILLED|FILL_CONFIRMED)\b/i.test(text)
   );
-  if (!isImportantSeverity && !isSuccessfulTrade) return;
+  const isWorkerHeartbeat = normalized === 'INFO' && text.startsWith('Worker heartbeat scan');
+  if (!isImportantSeverity && !isSuccessfulTrade && !isWorkerHeartbeat) return;
   try { await insert('dd_engine_logs', { level: normalized || 'ERROR', message, data: data || null }); } catch {}
 }
