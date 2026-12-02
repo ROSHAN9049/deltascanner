@@ -40,7 +40,8 @@ const MIGRATIONS = [
   'db/migrations/20261127000100_free_tier_retention_cron.sql',
   'db/migrations/20261128000100_guarded_auto.sql',
   'db/migrations/20261130000000_pbt_strategy_constraint.sql',
-  'db/migrations/20261201000100_two_day_history_retention.sql'
+  'db/migrations/20261201000100_two_day_history_retention.sql',
+  'db/migrations/20261202000100_sniper_scalping_daily_risk.sql'
 ];
 
 // These are the four "already exists" SQLSTATEs explicitly approved for skipping.
@@ -67,7 +68,8 @@ const EXPECTED_TABLES = [
   'dd_engine_lease',
   'system_meta',
   'dd_shadow_signals',
-  'dd_guarded_auto_reservations'
+  'dd_guarded_auto_reservations',
+  'dd_sniper_daily_risk'
 ];
 
 function sanitizeError(error) {
