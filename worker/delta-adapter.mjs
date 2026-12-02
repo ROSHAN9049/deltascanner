@@ -58,11 +58,11 @@ export class DeltaAdapter {
     this.apiKey = CONFIG.apiKey;
     this.apiSecret = CONFIG.apiSecret;
     this.privateAuthConfigured = !!this.apiKey && !!this.apiSecret;
-    // In Tradetron bridge mode the worker needs only public Delta market data;
-    // Tradetron owns authenticated order/position execution. Keep private
-    // methods fail-closed if called accidentally without credentials.
-    if (!CONFIG.signalOnly && !CONFIG.tradetronBridgeEnabled && !this.privateAuthConfigured) {
-      throw new Error('Delta TESTNET API credentials are missing');
+    // Missing Testnet credentials must never prevent the public scanner from
+    // starting. Private REST calls remain fail-closed in request() until both
+    // credentials are configured and a wallet/positions preflight succeeds.
+    if (!CONFIG.signalOnly && !this.privateAuthConfigured) {
+      console.error('[DeltaScanner] WARNING: Delta TESTNET API credentials are missing; continuing in SCAN_ONLY mode with executionLocked=true.');
     }
     this.offsetMs = 0;
     this.queue = Promise.resolve();
@@ -75,7 +75,7 @@ export class DeltaAdapter {
   }
   async request(method, path, params, body, auth, options = {}) {
     if (auth && !this.privateAuthConfigured) {
-      throw new Error('Delta private API unavailable while Tradetron bridge mode is enabled');
+      throw new Error('Delta Testnet private API unavailable: DELTA_TESTNET_API_KEY and/or DELTA_TESTNET_API_SECRET is missing');
     }
     const execute = async () => {
       for (let attempt = 0; attempt < 6; attempt++) {
