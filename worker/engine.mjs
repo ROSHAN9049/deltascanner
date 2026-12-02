@@ -458,7 +458,6 @@ export class DeltaEngine {
     const settings = rows && rows[0] ? rows[0] : {};
     settings.sniper_daily_entry_cap ??= 1;
     settings.sniper_daily_loss_limit_pct ??= 2;
-    const settings = rows && rows[0] ? rows[0] : {};
     const estopActive = settings.emergency_stop === true || settings.guarded_estop_active === true;
     if (!estopActive) {
       this.guardedEstopCompleted = false;
