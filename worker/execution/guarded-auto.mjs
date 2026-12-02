@@ -16,7 +16,7 @@ export const GUARDED_AUTO_ORDER_TYPES = Object.freeze({
 
 export function normalizeEmergencyStopStrategy(value) {
   const strategy = upper(value);
-  return ['GRID', 'SCALPING', 'MOMENTUM'].includes(strategy) ? strategy : 'UNKNOWN';
+  return ['GRID', 'SCALPING', 'MOMENTUM', 'OPTIONS'].includes(strategy) ? strategy : 'UNKNOWN';
 }
 
 export function resolveExchangeMinimumOrderSize(product) {
@@ -170,6 +170,8 @@ export function createGuardedAuto({
       guarded_auto_enabled: false,
       momentum_enabled: false,
       scalping_enabled: false,
+      grid_enabled: false,
+      options_enabled: false,
       updated_at: new Date(now()).toISOString()
     });
     await log('ERROR', '[GuardedAuto] Entries hard-disabled', {
@@ -188,6 +190,8 @@ export function createGuardedAuto({
       guarded_auto_enabled: false,
       momentum_enabled: false,
       scalping_enabled: false,
+      grid_enabled: false,
+      options_enabled: false,
       guarded_estop_active: true,
       guarded_estop_activated_at: activatedAt,
       updated_at: activatedAt
