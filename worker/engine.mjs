@@ -1195,18 +1195,9 @@ export class DeltaEngine {
       configured: false, trusted: null, blocked: false,
       blockingSymbol: null, blockingQty: null, reason: 'EXTERNAL_INTEGRATIONS_REMOVED'
     };
-    const testnetGridEntryHold = CONFIG.deltaExecutionMode === 'testnet';
-    if (settings.grid_enabled === true && testnetGridEntryHold) {
-      const warningKey = 'GRID:DELTA_TESTNET_ENTRY_HOLD';
-      if (!this.gridWarnings.has(warningKey)) {
-        this.gridWarnings.add(warningKey);
-        await this.log('WARN', 'Grid new entries are held in Delta Testnet mode; existing bridged Grid exits are preserved', {
-          symbol,
-          note: 'Grid order sizing and multi-rung lifecycle have not been migrated to the single-position Delta Testnet executor'
-        });
-      }
-    }
-    const effectiveEnabled = settings.grid_enabled === true && !testnetGridEntryHold;
+    // Grid uses the dedicated Delta Testnet multi-rung executor. Keep the
+    // settings gate, but do not impose the obsolete scan-only hold here.
+    const effectiveEnabled = settings.grid_enabled === true;
     const evaluationSettings = {
       ...settings,
       grid_symbol: symbol,
@@ -4290,12 +4281,6 @@ export class DeltaEngine {
     if (normalizedStrategy === 'SCALPING' && !guardedAutoEnabled) {
       await this.log('WARN', '[SniperRisk] Sniper Scalping entry blocked because Guarded Auto is disabled', {
         symbol: signal?.symbol || null, orderRoutingAttempted: false
-      }).catch(() => {});
-      return false;
-    }
-    if (guardedAutoEnabled && !['MOMENTUM', 'SCALPING'].includes(normalizedStrategy)) {
-      await this.log('WARN', '[GuardedAuto] Non-guarded strategy dispatch rejected while Guarded Auto is active', {
-        strategy: normalizedStrategy, symbol: signal?.symbol || null, orderRoutingAttempted: false
       }).catch(() => {});
       return false;
     }
