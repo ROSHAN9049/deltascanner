@@ -114,7 +114,11 @@ export function createGuardedAuto({
     const normalizedStrategy = upper(strategy);
     const normalizedSymbol = upper(symbol);
     if (!GUARDED_AUTO_STRATEGIES.includes(normalizedStrategy)) throw new Error('GUARDED_STRATEGY_NOT_ALLOWED');
-    if (!isAllowedDeltaTestnetFutureSymbol(normalizedSymbol)) throw new Error('GUARDED_SYMBOL_NOT_ALLOWED');
+    const validOptionContract = /^[CP]-(BTC|ETH|XAUT)-[0-9]+-[0-9]{6}$/.test(normalizedSymbol);
+    const symbolAllowed = normalizedStrategy === 'OPTIONS'
+      ? validOptionContract
+      : isAllowedDeltaTestnetFutureSymbol(normalizedSymbol);
+    if (!symbolAllowed) throw new Error('GUARDED_SYMBOL_NOT_ALLOWED');
     if (upper(stage) !== 'CONFIRMED') throw new Error('GUARDED_REQUIRES_CONFIRMED_SIGNAL');
     if (upper(env.DELTA_ENVIRONMENT) !== 'TESTNET' ||
         text(env.DELTA_EXECUTION_MODE).toLowerCase() !== 'testnet' ||
