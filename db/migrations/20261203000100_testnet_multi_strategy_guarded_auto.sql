@@ -102,6 +102,10 @@ begin
    where p.status = 'OPEN';
 
   select v_global_exposure + count(*)::integer into v_global_exposure
+    from public.dd_option_positions op
+   where op.status in ('OPEN','ACTIVE','ENTRY_PENDING','EXIT_PENDING');
+
+  select v_global_exposure + count(*)::integer into v_global_exposure
     from public.dd_guarded_auto_reservations r
    where r.state = 'ACTIVE'
      and not exists (
