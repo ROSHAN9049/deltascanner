@@ -4273,6 +4273,12 @@ export class DeltaEngine {
 
     const normalizedStrategy = String(strategy || '').trim().toUpperCase();
     const guardedAutoEnabled = settings?.guarded_auto_enabled === true;
+    if (normalizedStrategy === 'SCALPING' && !guardedAutoEnabled) {
+      await this.log('WARN', '[SniperRisk] Sniper Scalping entry blocked because Guarded Auto is disabled', {
+        symbol: signal?.symbol || null, orderRoutingAttempted: false
+      }).catch(() => {});
+      return false;
+    }
     if (guardedAutoEnabled && !['MOMENTUM', 'SCALPING'].includes(normalizedStrategy)) {
       await this.log('WARN', '[GuardedAuto] Non-guarded strategy dispatch rejected while Guarded Auto is active', {
         strategy: normalizedStrategy, symbol: signal?.symbol || null, orderRoutingAttempted: false
