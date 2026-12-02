@@ -16,7 +16,7 @@ test('migration runner registers every SQL migration on disk exactly once in fil
   assert.ok(registered.includes('20261130000000_pbt_strategy_constraint.sql'));
 });
 
-test('base schema contains exactly the documented 14 base tables', () => {
+test('base schema contains exactly the documented 15 base tables', () => {
   const schema = read('../db/schema.sql');
   const tables = [...schema.matchAll(/CREATE TABLE(?: IF NOT EXISTS)?\s+(?:public\.)?([a-zA-Z0-9_]+)/gi)]
     .map(match => match[1]);
@@ -24,7 +24,7 @@ test('base schema contains exactly the documented 14 base tables', () => {
     'dd_settings', 'dd_engine_lease', 'dd_positions', 'dd_orders', 'dd_trades',
     'dd_fills', 'dd_signals', 'dd_market_cache', 'dd_signal_cache',
     'dd_option_cache', 'dd_daily_pnl', 'dd_rotation_ledger', 'dd_counters',
-    'dd_engine_logs'
+    'dd_engine_logs', 'dd_sniper_daily_risk'
   ]);
 });
 

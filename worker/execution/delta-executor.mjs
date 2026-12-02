@@ -1603,7 +1603,7 @@ export function createDeltaExecutor({
         ? Math.ceil(bufferedPrice / tickSize - 1e-10) * tickSize
         : Math.floor(bufferedPrice / tickSize + 1e-10) * tickSize).toPrecision(12));
       const strategy = strategyValue(options?.strategy);
-      const prefix = strategy === 'MOMENTUM' ? 'DDM' : strategy === 'SCALPING' ? 'DDS' : 'DDG';
+      const prefix = strategy === 'MOMENTUM' ? 'DDM' : strategy === 'SCALPING' ? 'DDN' : 'DDG';
       const entryClientOrderId = buildClientOrderId(options?.clientOrderId, prefix, normalizedSymbol);
       if (guardedAuto) {
         const reservations = await database.select(
