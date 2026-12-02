@@ -4,6 +4,7 @@ import { CONFIG } from '../server/config.js';
 import { DeltaAdapter } from './delta-adapter.mjs';
 import { analyse, analyseOption, trimDetails, atr as calculateAtr, calculateNormalizedScores, ema as calculateEma, closed as closedCandles, roundToTick as roundPriceToTick } from './strategy.mjs';
 import { analyseSniperScalping } from './strategies/sniper-scalping.mjs';
+import { evaluateSniperDailyRisk } from './execution/sniper-daily-risk-policy.mjs';
 import { calculateLongOptionSizing, normalizeDeltaOptionTicker, parseDeltaOptionSymbol, selectOptionContractsForScan } from './execution/delta-options-policy.mjs';
 import * as db from '../server/db.js';
 import { indiaDateKey } from '../src/date-utils.js';
