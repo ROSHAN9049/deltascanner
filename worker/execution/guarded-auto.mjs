@@ -1,15 +1,22 @@
 const DELTA_TESTNET_REST_BASE = 'https://cdn-ind.testnet.deltaex.org';
 
-export const GUARDED_AUTO_SYMBOLS = Object.freeze(['XAUTUSD', 'PAXGUSD']);
-export const GUARDED_AUTO_STRATEGIES = Object.freeze(['MOMENTUM', 'SCALPING']);
+import { isAllowedDeltaTestnetFutureSymbol } from './execution-route-policy.mjs';
+
+export const GUARDED_AUTO_SYMBOLS = Object.freeze([
+  'BTCUSD', 'ETHUSD', 'SOLUSD', 'BNBUSD', 'XRPUSD', 'DOGEUSD',
+  'LINKUSD', 'LTCUSD', 'AVAXUSD', 'ADAUSD', 'XAUTUSD', 'PAXGUSD'
+]);
+export const GUARDED_AUTO_STRATEGIES = Object.freeze(['MOMENTUM', 'SCALPING', 'GRID', 'OPTIONS']);
 export const GUARDED_AUTO_ORDER_TYPES = Object.freeze({
   MOMENTUM: 'IOC_LIMIT_WITH_ATTACHED_BRACKET',
-  SCALPING: 'IOC_LIMIT_WITH_ATTACHED_BRACKET'
+  SCALPING: 'IOC_LIMIT_WITH_ATTACHED_BRACKET',
+  GRID: 'IOC_LIMIT_WITH_ATTACHED_BRACKET',
+  OPTIONS: 'DEFINED_RISK_SPREAD'
 });
 
 export function normalizeEmergencyStopStrategy(value) {
   const strategy = upper(value);
-  return ['GRID', 'SCALPING', 'MOMENTUM'].includes(strategy) ? strategy : 'UNKNOWN';
+  return ['GRID', 'SCALPING', 'MOMENTUM', 'OPTIONS'].includes(strategy) ? strategy : 'UNKNOWN';
 }
 
 export function resolveExchangeMinimumOrderSize(product) {
@@ -107,7 +114,11 @@ export function createGuardedAuto({
     const normalizedStrategy = upper(strategy);
     const normalizedSymbol = upper(symbol);
     if (!GUARDED_AUTO_STRATEGIES.includes(normalizedStrategy)) throw new Error('GUARDED_STRATEGY_NOT_ALLOWED');
-    if (!GUARDED_AUTO_SYMBOLS.includes(normalizedSymbol)) throw new Error('GUARDED_SYMBOL_NOT_ALLOWED');
+    const validOptionContract = /^[CP]-(BTC|ETH|XAUT)-[0-9]+-[0-9]{6}$/.test(normalizedSymbol);
+    const symbolAllowed = normalizedStrategy === 'OPTIONS'
+      ? validOptionContract
+      : isAllowedDeltaTestnetFutureSymbol(normalizedSymbol);
+    if (!symbolAllowed) throw new Error('GUARDED_SYMBOL_NOT_ALLOWED');
     if (upper(stage) !== 'CONFIRMED') throw new Error('GUARDED_REQUIRES_CONFIRMED_SIGNAL');
     if (upper(env.DELTA_ENVIRONMENT) !== 'TESTNET' ||
         text(env.DELTA_EXECUTION_MODE).toLowerCase() !== 'testnet' ||
@@ -121,6 +132,8 @@ export function createGuardedAuto({
         row.guarded_estop_active !== false) throw new Error('GUARDED_AUTO_DISABLED_OR_ESTOP_ACTIVE');
     if (normalizedStrategy === 'MOMENTUM' && row.momentum_enabled !== true) throw new Error('MOMENTUM_DISABLED');
     if (normalizedStrategy === 'SCALPING' && row.scalping_enabled !== true) throw new Error('SCALPING_DISABLED');
+    if (normalizedStrategy === 'GRID' && row.grid_enabled !== true) throw new Error('GRID_DISABLED');
+    if (normalizedStrategy === 'OPTIONS' && row.options_enabled !== true) throw new Error('OPTIONS_DISABLED');
     const tick = Date.parse(String(row.last_tick_at || ''));
     if (!Number.isFinite(tick) || now() - tick < -30000 || now() - tick > 180000) {
       throw new Error('GUARDED_MARKET_TICK_STALE_OR_UNKNOWN');
@@ -141,7 +154,7 @@ export function createGuardedAuto({
     if (result !== true) throw new Error('GUARDED_GLOBAL_POSITION_SLOT_UNAVAILABLE');
     await log('INFO', '[GuardedAuto] Global entry reservation acquired', {
       strategy: allowed.strategy, symbol: allowed.symbol, clientOrderId,
-      globalPositionCap: 1, stage: 'CONFIRMED'
+      globalPositionCap: Number(allowed.settings.max_open_positions) || 1, stage: 'CONFIRMED'
     });
     return { strategy: allowed.strategy, symbol: allowed.symbol, clientOrderId };
   }
@@ -157,6 +170,8 @@ export function createGuardedAuto({
       guarded_auto_enabled: false,
       momentum_enabled: false,
       scalping_enabled: false,
+      grid_enabled: false,
+      options_enabled: false,
       updated_at: new Date(now()).toISOString()
     });
     await log('ERROR', '[GuardedAuto] Entries hard-disabled', {
@@ -175,6 +190,8 @@ export function createGuardedAuto({
       guarded_auto_enabled: false,
       momentum_enabled: false,
       scalping_enabled: false,
+      grid_enabled: false,
+      options_enabled: false,
       guarded_estop_active: true,
       guarded_estop_activated_at: activatedAt,
       updated_at: activatedAt

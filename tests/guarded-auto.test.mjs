@@ -23,7 +23,9 @@ function fixtures(overrides = {}) {
   const state = {
     enabled: true, auto_trade: true, emergency_stop: false,
     guarded_auto_enabled: true, guarded_estop_active: false,
-    momentum_enabled: true, scalping_enabled: true,
+    momentum_enabled: true, scalping_enabled: true, grid_enabled: true, options_enabled: true,
+    max_open_positions: 16, max_momentum_positions: 4, max_scalping_positions: 4,
+    max_grid_positions: 4, max_options_positions: 4,
     last_tick_at: new Date(1_700_000_000_000).toISOString()
   };
   Object.assign(state, overrides.settings || {});
@@ -73,6 +75,22 @@ function fixtures(overrides = {}) {
   });
   return { state, db, exchange, auto };
 }
+
+test('Guarded Auto accepts verified Testnet symbols and all four enabled strategies', async () => {
+  const { auto } = fixtures();
+  for (const [strategy, symbol] of [
+    ['MOMENTUM', 'BTCUSD'], ['SCALPING', 'LINKUSD'],
+    ['GRID', 'AVAXUSD'], ['OPTIONS', 'C-BTC-90000-010127']
+  ]) {
+    const result = await auto.assertEntryAllowed({ strategy, symbol, stage: 'CONFIRMED' });
+    assert.equal(result.strategy, strategy);
+    assert.equal(result.symbol, symbol);
+    assert.equal(result.settings.max_open_positions, 16);
+  }
+  await assert.rejects(auto.assertEntryAllowed({
+    strategy: 'MOMENTUM', symbol: 'NVDAXUSD', stage: 'CONFIRMED'
+  }), /GUARDED_SYMBOL_NOT_ALLOWED/);
+});
 
 test('two concurrent Momentum/Scalping entries yield exactly one global reservation', async () => {
   const { auto } = fixtures();

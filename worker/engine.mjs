@@ -1195,18 +1195,9 @@ export class DeltaEngine {
       configured: false, trusted: null, blocked: false,
       blockingSymbol: null, blockingQty: null, reason: 'EXTERNAL_INTEGRATIONS_REMOVED'
     };
-    const testnetGridEntryHold = CONFIG.deltaExecutionMode === 'testnet';
-    if (settings.grid_enabled === true && testnetGridEntryHold) {
-      const warningKey = 'GRID:DELTA_TESTNET_ENTRY_HOLD';
-      if (!this.gridWarnings.has(warningKey)) {
-        this.gridWarnings.add(warningKey);
-        await this.log('WARN', 'Grid new entries are held in Delta Testnet mode; existing bridged Grid exits are preserved', {
-          symbol,
-          note: 'Grid order sizing and multi-rung lifecycle have not been migrated to the single-position Delta Testnet executor'
-        });
-      }
-    }
-    const effectiveEnabled = settings.grid_enabled === true && !testnetGridEntryHold;
+    // Grid uses the dedicated Delta Testnet multi-rung executor. Keep the
+    // settings gate, but do not impose the obsolete scan-only hold here.
+    const effectiveEnabled = settings.grid_enabled === true;
     const evaluationSettings = {
       ...settings,
       grid_symbol: symbol,
@@ -4293,12 +4284,6 @@ export class DeltaEngine {
       }).catch(() => {});
       return false;
     }
-    if (guardedAutoEnabled && !['MOMENTUM', 'SCALPING'].includes(normalizedStrategy)) {
-      await this.log('WARN', '[GuardedAuto] Non-guarded strategy dispatch rejected while Guarded Auto is active', {
-        strategy: normalizedStrategy, symbol: signal?.symbol || null, orderRoutingAttempted: false
-      }).catch(() => {});
-      return false;
-    }
     if (guardedAutoEnabled && ['MOMENTUM', 'SCALPING'].includes(normalizedStrategy)) {
       try {
         await this.guardedAuto.assertEntryAllowed({
@@ -4325,6 +4310,46 @@ export class DeltaEngine {
           optionsExecutionMode: optionsMode,
           executionBlocked: true,
           orderRoutingAttempted: false
+        }).catch(() => {});
+        return false;
+      }
+      // Options have their own ledger; include it alongside Futures positions
+      // when enforcing both the per-Options and account-wide hard caps.
+      try {
+        const [optionPositions, pendingEntries] = await Promise.all([
+          db.select('dd_option_positions', 'status=in.(OPEN,ACTIVE,ENTRY_PENDING,EXIT_PENDING)&select=position_key,status&limit=500'),
+          db.select('dd_orders', 'role=eq.ENTRY&state=in.(PENDING,UNKNOWN,NEW,OPEN,PARTIALLY_FILLED)&select=id,client_order_id,state&limit=1000')
+        ]);
+        if (!Array.isArray(optionPositions) || !Array.isArray(pendingEntries) ||
+            !Array.isArray(openPositions)) throw new Error('Options/global exposure snapshot unavailable');
+        const futuresExposure = openPositions.filter(position => Math.abs(n(position?.qty ?? position?.size)) > 0).length;
+        const openKeys = new Set(openPositions.flatMap(position =>
+          [position?.client_order_id, position?.entry_order_id, position?.order_id]
+            .map(value => String(value || '').trim()).filter(Boolean)
+        ));
+        const pendingExposure = new Set(pendingEntries
+          .filter(order => !openKeys.has(String(order?.client_order_id || '')) &&
+            !openKeys.has(String(order?.id || '')))
+          .map(order => String(order?.client_order_id || order?.id || '').trim())
+          .filter(Boolean)).size;
+        const optionsLimit = Number(settings.max_options_positions ?? settings.options_max_open_positions ?? 1);
+        const globalLimit = Number(settings.max_open_positions ?? 1);
+        const optionsExposure = optionPositions.length;
+        const globalExposure = futuresExposure + optionsExposure + pendingExposure;
+        if (!Number.isSafeInteger(optionsLimit) || optionsLimit < 1 || optionsLimit > 20 ||
+            !Number.isSafeInteger(globalLimit) || globalLimit < 1 || globalLimit > 100 ||
+            optionsExposure >= optionsLimit || globalExposure >= globalLimit) {
+          await this.log('WARN', '[OptionsRisk] Options entry blocked by strategy/global position cap or unknown exposure', {
+            optionsExposure, maxOptionsPositions: Number.isSafeInteger(optionsLimit) ? optionsLimit : null,
+            globalExposure, maxOpenPositions: Number.isSafeInteger(globalLimit) ? globalLimit : null,
+            executionBlocked: true, orderRoutingAttempted: false
+          }).catch(() => {});
+          return false;
+        }
+      } catch (error) {
+        await this.log('WARN', '[OptionsRisk] Exposure snapshot unavailable; Options entry fails closed', {
+          reason: String(error?.message || error).slice(0, 220),
+          executionBlocked: true, orderRoutingAttempted: false
         }).catch(() => {});
         return false;
       }

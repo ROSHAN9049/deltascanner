@@ -991,15 +991,21 @@ export async function manageDeltaTestnetGrid({
   let dbOpenGridRows;
   let dbOpenSameSymbolRows;
   let gridOrders;
+  let globalEntryOrders;
+  let openOptionPositions;
   try {
-    [exchangePositions, dbOpenGridRows, dbOpenSameSymbolRows, gridOrders] = await Promise.all([
+    [exchangePositions, dbOpenGridRows, dbOpenSameSymbolRows, gridOrders,
+      globalEntryOrders, openOptionPositions] = await Promise.all([
       executor.getOpenPositions(),
       database.select('dd_delta_positions', 'strategy=eq.GRID&status=eq.OPEN&select=id,symbol,qty,side,entry_price,current_price,unrealized_pnl,sl_price,tp_price,order_id,entry_order_id,client_order_id,opened_at&limit=100'),
       database.select('dd_delta_positions', 'symbol=eq.' + encodeURIComponent(symbol) + '&status=eq.OPEN&select=id,symbol,strategy,qty,side,entry_price,sl_price,tp_price,order_id,entry_order_id,client_order_id&limit=10'),
-      database.select('dd_orders', 'strategy=eq.GRID&order=created_at.desc&limit=50')
+      database.select('dd_orders', 'strategy=eq.GRID&order=created_at.desc&limit=50'),
+      database.select('dd_orders', 'role=eq.ENTRY&state=in.(PENDING,UNKNOWN,NEW,OPEN,PARTIALLY_FILLED)&select=id,client_order_id,symbol,strategy,state,created_at&limit=1000'),
+      database.select('dd_option_positions', 'status=in.(OPEN,ACTIVE,ENTRY_PENDING)&select=position_key,status&limit=100')
     ]);
     if (!Array.isArray(exchangePositions) || !Array.isArray(dbOpenGridRows) ||
-        !Array.isArray(dbOpenSameSymbolRows) || !Array.isArray(gridOrders)) {
+        !Array.isArray(dbOpenSameSymbolRows) || !Array.isArray(gridOrders) ||
+        !Array.isArray(globalEntryOrders) || !Array.isArray(openOptionPositions)) {
       throw new Error('Grid position/order reconciliation returned malformed data');
     }
   } catch (error) {
@@ -1084,6 +1090,28 @@ export async function manageDeltaTestnetGrid({
     now: timestamp
   });
   const gridPositionCapBlocked = gridPositionCap.status !== 'PASS';
+  const globalPositionLimit = Number(settings.max_open_positions ?? 1);
+  const validGlobalPositionLimit = Number.isSafeInteger(globalPositionLimit) &&
+    globalPositionLimit >= 1 && globalPositionLimit <= 100;
+  const openPositionKeys = new Set(exchangePositions.flatMap(position =>
+    [position?.client_order_id, position?.entry_order_id, position?.order_id]
+      .map(value => text(value)).filter(Boolean)
+  ));
+  const pendingGlobalKeys = new Set(globalEntryOrders
+    .filter(order => !openPositionKeys.has(text(order?.client_order_id)) &&
+      !openPositionKeys.has(text(order?.id)))
+    .map(order => text(order?.client_order_id || order?.id)).filter(Boolean));
+  const globalExposure = exchangePositions.filter(position => n(position?.qty) > 0).length +
+    openOptionPositions.length + pendingGlobalKeys.size;
+  const globalPositionCapBlocked = !validGlobalPositionLimit || globalExposure >= globalPositionLimit;
+  if (globalPositionCapBlocked) {
+    await database.log('WARN', 'Delta Testnet Grid entry blocked by global position cap; existing Grid positions remain managed', {
+      symbol, exposure: globalExposure,
+      maxOpenPositions: validGlobalPositionLimit ? globalPositionLimit : null,
+      reason: validGlobalPositionLimit ? 'GLOBAL_POSITION_CAP_REACHED' : 'GLOBAL_POSITION_CAP_INVALID',
+      executionBlocked: true
+    }).catch(() => {});
+  }
   if (gridPositionCapBlocked) {
     await database.log('WARN', 'Delta Testnet Grid new entry blocked by per-strategy position cap; existing positions remain managed', {
       symbol,
@@ -1639,10 +1667,10 @@ export async function manageDeltaTestnetGrid({
   }
 
   const candidate = evaluation.entered[0];
-  if (candidate && gridPositionCapBlocked) {
+  if (candidate && (gridPositionCapBlocked || globalPositionCapBlocked)) {
     state.status = 'BLOCKED';
     await persist();
-    return block(gridPositionCap.reason || 'GRID_STRATEGY_POSITION_CAP_UNAVAILABLE');
+    return block(globalPositionCapBlocked ? 'GLOBAL_POSITION_CAP_REACHED_OR_UNKNOWN' : (gridPositionCap.reason || 'GRID_STRATEGY_POSITION_CAP_UNAVAILABLE'));
   }
   if (!candidate) {
     await persist();

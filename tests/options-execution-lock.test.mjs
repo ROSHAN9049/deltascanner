@@ -67,6 +67,8 @@ const demoEnv = {
 
 test('Options Demo mode requires the isolated Delta India Testnet profile, credentials and exit monitor', () => {
   assert.equal(getOptionsExecutionMode({}), 'disabled');
+  assert.equal(getOptionsExecutionMode({ OPTIONS_EXECUTION_MODE: 'testnet' }), 'demo');
+  assert.equal(getOptionsExecutionGate({ ...demoEnv, OPTIONS_EXECUTION_MODE: 'testnet' }).allowed, true);
   assert.equal(getOptionsExecutionGate(demoEnv).allowed, true);
   assert.equal(getOptionsManualTestOverrideGate(demoEnv).allowed, true);
   for (const patch of [

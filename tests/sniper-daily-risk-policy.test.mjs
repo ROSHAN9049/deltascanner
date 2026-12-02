@@ -38,9 +38,10 @@ test('Sniper fails closed when the daily equity baseline is unavailable', () => 
   assert.equal(result.reason, 'SNIPER_DAILY_EQUITY_OR_PNL_UNKNOWN');
 });
 
-test('Sniper fails closed on invalid or excessive daily limits', () => {
+test('Sniper accepts a 20-entry test cap and fails closed above 20', () => {
+  assert.equal(evaluateSniperDailyRisk({ entryCap: 20, entriesUsed: 19, lossLimitPct: 2, startEquity: 10000, realizedPnl: 0 }).allowed, true);
   assert.equal(evaluateSniperDailyRisk({
-    entryCap: 3, entriesUsed: 0, lossLimitPct: 2,
+    entryCap: 21, entriesUsed: 0, lossLimitPct: 2,
     startEquity: 10_000, realizedPnl: 0
   }).reason, 'SNIPER_DAILY_ENTRY_CAP_INVALID');
   assert.equal(evaluateSniperDailyRisk({

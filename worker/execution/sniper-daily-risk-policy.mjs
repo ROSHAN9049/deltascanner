@@ -11,7 +11,7 @@ export function evaluateSniperDailyRisk({
   const equity = Number(startEquity);
   const pnl = Number(realizedPnl);
 
-  if (!Number.isInteger(cap) || cap < 1 || cap > 2) {
+  if (!Number.isInteger(cap) || cap < 1 || cap > 20) {
     return { allowed: false, reason: 'SNIPER_DAILY_ENTRY_CAP_INVALID' };
   }
   if (!Number.isSafeInteger(used) || used < 0) {
