@@ -82,7 +82,7 @@ begin
             and created_at >= v_day_start
             and created_at < v_day_end
             and (role = 'ENTRY' or (role is null and
-                 (client_order_id like 'DDN-%' or client_order_id like 'DDS-%')))
+                 (client_order_id like 'DDN-%' or client_order_id like 'DDS-%'))))
       )
     )
     on conflict (trade_date) do nothing;
