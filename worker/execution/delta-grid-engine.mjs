@@ -1090,7 +1090,7 @@ export async function manageDeltaTestnetGrid({
     now: timestamp
   });
   const gridPositionCapBlocked = gridPositionCap.status !== 'PASS';
-  const globalPositionLimit = Number(settings.max_open_positions);
+  const globalPositionLimit = Number(settings.max_open_positions ?? 1);
   const validGlobalPositionLimit = Number.isSafeInteger(globalPositionLimit) &&
     globalPositionLimit >= 1 && globalPositionLimit <= 100;
   const openPositionKeys = new Set(exchangePositions.flatMap(position =>
