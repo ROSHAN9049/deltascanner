@@ -33,12 +33,22 @@ function requestBytes(url, init = {}) {
   return bytes;
 }
 async function readBoundedBody(response, maxBytes) {
-  const declared = Number(response.headers.get('content-length'));
+  const headers = response?.headers && typeof response.headers.get === 'function' ? response.headers : new Headers();
+  const declared = Number(headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     try { await response.body?.cancel(); } catch {}
     throw Object.assign(new Error('Supabase response exceeded configured per-request byte cap'), { code: 'SUPABASE_RESPONSE_TOO_LARGE', bytesRead: declared });
   }
-  if (!response.body) return { text: '', bytes: 0 };
+  // Lightweight fetch mocks used by unit tests expose text() rather than a
+  // WHATWG ReadableStream. Keep the same byte cap and accounting for both.
+  if (!response?.body && typeof response?.text === 'function') {
+    const text = await response.text();
+    const bytes = Buffer.byteLength(String(text ?? ''));
+    if (bytes > maxBytes) throw Object.assign(new Error('Supabase response exceeded configured per-request byte cap'), { code: 'SUPABASE_RESPONSE_TOO_LARGE', bytesRead: bytes });
+    return { text: String(text ?? ''), bytes, headers };
+  }
+  if (!response?.body) return { text: '', bytes: 0, headers };
+  if (typeof response.body.getReader !== 'function') throw new TypeError('Supabase response body is not a readable stream');
   const reader = response.body.getReader(), chunks = []; let bytes = 0;
   try {
     while (true) {
@@ -51,7 +61,7 @@ async function readBoundedBody(response, maxBytes) {
       chunks.push(Buffer.from(value));
     }
   } finally { reader.releaseLock(); }
-  return { text: Buffer.concat(chunks, bytes).toString('utf8'), bytes };
+  return { text: Buffer.concat(chunks, bytes).toString('utf8'), bytes, headers };
 }
 export function createSupabaseEgressGuard({ stateFile, monthlyBudgetBytes = DEFAULT_MONTHLY_BUDGET, dailyBudgetBytes = DEFAULT_DAILY_BUDGET, maxResponseBytes = DEFAULT_MAX_RESPONSE, fetchImpl, now = () => new Date() } = {}) {
   if (fetchImpl !== undefined && typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function when provided');
@@ -77,7 +87,7 @@ export function createSupabaseEgressGuard({ stateFile, monthlyBudgetBytes = DEFA
     }
     const actual = outgoingBytes + body.bytes, refund = Math.max(0, reservation - actual), latest = readState(file, now());
     latest.monthBytes = Math.max(0, latest.monthBytes - refund); latest.dayBytes = Math.max(0, latest.dayBytes - refund); writeState(file, latest);
-    return { ok: response.ok, status: response.status, headers: response.headers, text: body.text };
+    return { ok: response.ok, status: response.status, headers: body.headers, text: body.text };
   }
   return { fetchText, usage: () => readState(file, now()) };
 }
