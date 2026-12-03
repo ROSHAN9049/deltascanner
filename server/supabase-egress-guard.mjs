@@ -53,8 +53,8 @@ async function readBoundedBody(response, maxBytes) {
   } finally { reader.releaseLock(); }
   return { text: Buffer.concat(chunks, bytes).toString('utf8'), bytes };
 }
-export function createSupabaseEgressGuard({ stateFile, monthlyBudgetBytes = DEFAULT_MONTHLY_BUDGET, dailyBudgetBytes = DEFAULT_DAILY_BUDGET, maxResponseBytes = DEFAULT_MAX_RESPONSE, fetchImpl = globalThis.fetch, now = () => new Date() } = {}) {
-  if (typeof fetchImpl !== 'function') throw new TypeError('A fetch implementation is required');
+export function createSupabaseEgressGuard({ stateFile, monthlyBudgetBytes = DEFAULT_MONTHLY_BUDGET, dailyBudgetBytes = DEFAULT_DAILY_BUDGET, maxResponseBytes = DEFAULT_MAX_RESPONSE, fetchImpl, now = () => new Date() } = {}) {
+  if (fetchImpl !== undefined && typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function when provided');
   const monthlyLimit = positiveInteger(monthlyBudgetBytes, DEFAULT_MONTHLY_BUDGET, 'monthlyBudgetBytes');
   const dailyLimit = positiveInteger(dailyBudgetBytes, DEFAULT_DAILY_BUDGET, 'dailyBudgetBytes');
   const responseLimit = positiveInteger(maxResponseBytes, DEFAULT_MAX_RESPONSE, 'maxResponseBytes');
@@ -65,7 +65,12 @@ export function createSupabaseEgressGuard({ stateFile, monthlyBudgetBytes = DEFA
     if (state.dayBytes + reservation > dailyLimit) throw new Error('Supabase daily egress budget exhausted; request blocked fail-closed');
     state.monthBytes += reservation; state.dayBytes += reservation; writeState(file, state);
     let response, body;
-    try { response = await fetchImpl(url, init); body = await readBoundedBody(response, responseLimit); }
+    try {
+      const fetcher = fetchImpl || globalThis.fetch;
+      if (typeof fetcher !== 'function') throw new TypeError('A fetch implementation is required');
+      response = await fetcher(url, init);
+      body = await readBoundedBody(response, responseLimit);
+    }
     catch (error) {
       const actual = outgoingBytes + Math.max(0, Number(error?.bytesRead) || 0), refund = Math.max(0, reservation - actual);
       const latest = readState(file, now()); latest.monthBytes = Math.max(0, latest.monthBytes - refund) + Math.max(0, actual - reservation); latest.dayBytes = Math.max(0, latest.dayBytes - refund) + Math.max(0, actual - reservation); writeState(file, latest); throw error;
