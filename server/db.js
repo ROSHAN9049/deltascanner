@@ -1,3 +1,4 @@
+import { fetchSupabaseText } from './supabase-egress-guard.mjs';
 import { CONFIG } from './config.js';
 
 function assertDb() {
@@ -15,11 +16,11 @@ async function call(path, init) {
     ...(init && init.headers ? init.headers : {})
   };
   if (!key.startsWith('sb_secret_')) headers.Authorization = 'Bearer ' + key;
-  const res = await fetch(CONFIG.supabaseUrl.replace(/\/$/, '') + '/rest/v1/' + path, {
+  const res = await fetchSupabaseText(CONFIG.supabaseUrl.replace(/\/$/, '') + '/rest/v1/' + path, {
     ...(init || {}),
     headers
   });
-  const txt = await res.text();
+  const txt = res.text;
   if (!res.ok) throw new Error('Supabase ' + res.status + ': ' + txt.slice(0, 500));
   return txt ? JSON.parse(txt) : null;
 }
@@ -49,8 +50,8 @@ export async function selectWithCount(table, query, maxRows = 1000) {
   if (!key.startsWith('sb_secret_')) headers.Authorization = 'Bearer ' + key;
   const path = table + '?' + (query || '');
   const baseUrl = CONFIG.supabaseUrl.endsWith('/') ? CONFIG.supabaseUrl.slice(0, -1) : CONFIG.supabaseUrl;
-  const res = await fetch(baseUrl + '/rest/v1/' + path, { headers });
-  const txt = await res.text();
+  const res = await fetchSupabaseText(baseUrl + '/rest/v1/' + path, { headers });
+  const txt = res.text;
   if (!res.ok) throw new Error('Supabase selectWithCount ' + res.status + ': ' + txt.slice(0, 500));
   const rows = txt ? JSON.parse(txt) : [];
   const total = exactCountFromResponse(res.headers.get('content-range'));
@@ -72,8 +73,8 @@ export async function count(table, query) {
   if (!key.startsWith('sb_secret_')) headers.Authorization = 'Bearer ' + key;
   const path = table + '?' + (query || 'select=id');
   const baseUrl = CONFIG.supabaseUrl.replace(/\/$/, '');
-  const res = await fetch(baseUrl + '/rest/v1/' + path, { headers });
-  const txt = await res.text();
+  const res = await fetchSupabaseText(baseUrl + '/rest/v1/' + path, { headers });
+  const txt = res.text;
   if (!res.ok) throw new Error('Supabase count ' + res.status + ': ' + txt.slice(0, 500));
   const total = exactCountFromResponse(res.headers.get('content-range'));
   // Range 0-0 intentionally returns at most one row. If Supabase does not
