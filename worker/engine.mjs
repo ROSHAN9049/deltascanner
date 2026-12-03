@@ -1452,14 +1452,65 @@ export class DeltaEngine {
     // Track attempts even when the API fails or returns a partial series. Testnet
     // mode uses a longer cooldown so thin/empty products cannot trigger retry storms.
     this.candleFetchAt.set(key, Date.now());
-    const value = await this.adapter.candles(symbol, resolution, resolution === '1h' ? 260 : 100);
+    let value = await this.adapter.candles(symbol, resolution, resolution === '1h' ? 260 : 100);
+    let hourlyHistoryPages = 1;
+    if (resolution === '1h') {
+      const requestedCandles = 260;
+      const intervalSeconds = 3600;
+      const uniqueRows = new Map();
+      const unkeyedRows = [];
+      const collectRows = rows => {
+        for (const row of Array.isArray(rows) ? rows : []) {
+          const rawTime = row?.time ?? row?.cst ?? row?.candle_start_time ??
+            row?.timestamp ?? row?.t ?? row?.ts;
+          const seconds = normalizeEpochSeconds(rawTime);
+          if (seconds === null) {
+            unkeyedRows.push(row);
+            continue;
+          }
+          const bucket = Math.floor(seconds / intervalSeconds) * intervalSeconds;
+          if (!uniqueRows.has(bucket)) uniqueRows.set(bucket, row);
+        }
+      };
+      collectRows(value);
+
+      // Delta may cap a large history response (observed: 120 rows for a
+      // 260-candle request). Page backwards from the oldest returned bucket.
+      // Keep the page count bounded to avoid unbounded REST traffic.
+      while (uniqueRows.size + unkeyedRows.length < requestedCandles && hourlyHistoryPages < 4) {
+        const timestamps = [...uniqueRows.keys()];
+        if (!timestamps.length) break;
+        const oldestBucket = Math.min(...timestamps);
+        const olderRows = await this.adapter.candles(
+          symbol, resolution, requestedCandles, oldestBucket - 1
+        );
+        hourlyHistoryPages += 1;
+        const before = uniqueRows.size + unkeyedRows.length;
+        collectRows(olderRows);
+        const after = uniqueRows.size + unkeyedRows.length;
+        if (!Array.isArray(olderRows) || olderRows.length === 0 || after <= before) break;
+      }
+      value = [...uniqueRows.values(), ...unkeyedRows];
+      if (value.length < 201) {
+        const error = new Error(
+          'INSUFFICIENT EXCHANGE HISTORY: requested 260 1h candles across ' +
+          hourlyHistoryPages + ' REST page(s), received ' + value.length +
+          ' unique candle(s); EMA200 requires 201 raw candles including the forming candle'
+        );
+        error.code = 'INSUFFICIENT_EXCHANGE_HISTORY';
+        error.candleCount = value.length;
+        throw error;
+      }
+    }
     const normalized = normalizeCandleBatch(value, resolution, {
-      minCandles: resolution === '1h' ? 200 : MIN_RAW_CANDLES_FOR_ATR,
+      minCandles: resolution === '1h' ? 201 : MIN_RAW_CANDLES_FOR_ATR,
       maxAgeIntervals: candleMaxAgeIntervals(resolution, CONFIG.deltaExecutionMode === 'testnet')
     });
     if (!normalized.ok) {
       const detail = {
-        symbol, resolution, reason: normalized.reason,
+        symbol, resolution,
+        reason: resolution === '1h' && normalized.reason === 'insufficient_candles'
+          ? 'INSUFFICIENT EXCHANGE HISTORY' : normalized.reason,
         count: normalized.count ?? (Array.isArray(value) ? value.length : null),
         index: normalized.index ?? null,
         latestTimestamp: normalized.latest ?? null,
@@ -1652,7 +1703,8 @@ export class DeltaEngine {
       } catch (error) {
         failed += 1;
         await this.log('WARN', '1h REST trend candle refresh failed; signal entries remain blocked for this symbol', {
-          symbol, error: String(error?.message || error).slice(0, 200),
+          symbol, error: String(error?.message || error).slice(0, 300),
+          errorCode: error?.code || null,
           cachedCandles: this.getCandles(symbol, '1h').length, executionBlocked: true
         }).catch(() => {});
       }
