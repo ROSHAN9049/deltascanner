@@ -245,10 +245,11 @@ export class DeltaAdapter {
       underlying_asset_symbols: asset
     }, null, false, { marketData: true });
   }
-  candles(symbol, resolution, limit) {
+  candles(symbol, resolution, limit, endTimeSeconds) {
     // Resolution → seconds per candle. Unknown resolutions fall back
     // to 300s (5m) with a 20% safety margin on the request window.
-    // Add new resolutions here when the Delta API supports them.
+    // endTimeSeconds allows callers to page backwards when the exchange caps
+    // a single history response below the requested candle count.
     const seconds = ({
       '1m': 60,
       '5m': 300,
@@ -256,7 +257,9 @@ export class DeltaAdapter {
       '1h': 3600,
       '1d': 86400
     })[resolution] || 300;
-    const end = Math.floor((Date.now() + this.offsetMs) / 1000);
+    const end = Number.isFinite(Number(endTimeSeconds))
+      ? Math.floor(Number(endTimeSeconds))
+      : Math.floor((Date.now() + this.offsetMs) / 1000);
     const start = end - seconds * ((limit || 120) + 3);
     return this.request('GET', '/v2/history/candles', { resolution, symbol, start, end }, null, false, { marketData: true });
   }
