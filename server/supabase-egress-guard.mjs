@@ -36,7 +36,7 @@ async function readBoundedBody(response, maxBytes) {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     try { await response.body?.cancel(); } catch {}
-    throw Object.assign(new Error('Supabase response exceeded configured per-request byte cap'), { code: 'SUPABASE_RESPONSE_TOO_LARGE', bytesRead: 0 });
+    throw Object.assign(new Error('Supabase response exceeded configured per-request byte cap'), { code: 'SUPABASE_RESPONSE_TOO_LARGE', bytesRead: declared });
   }
   if (!response.body) return { text: '', bytes: 0 };
   const reader = response.body.getReader(), chunks = []; let bytes = 0;
@@ -68,7 +68,7 @@ export function createSupabaseEgressGuard({ stateFile, monthlyBudgetBytes = DEFA
     try { response = await fetchImpl(url, init); body = await readBoundedBody(response, responseLimit); }
     catch (error) {
       const actual = outgoingBytes + Math.max(0, Number(error?.bytesRead) || 0), refund = Math.max(0, reservation - actual);
-      const latest = readState(file, now()); latest.monthBytes = Math.max(0, latest.monthBytes - refund); latest.dayBytes = Math.max(0, latest.dayBytes - refund); writeState(file, latest); throw error;
+      const latest = readState(file, now()); latest.monthBytes = Math.max(0, latest.monthBytes - refund) + Math.max(0, actual - reservation); latest.dayBytes = Math.max(0, latest.dayBytes - refund) + Math.max(0, actual - reservation); writeState(file, latest); throw error;
     }
     const actual = outgoingBytes + body.bytes, refund = Math.max(0, reservation - actual), latest = readState(file, now());
     latest.monthBytes = Math.max(0, latest.monthBytes - refund); latest.dayBytes = Math.max(0, latest.dayBytes - refund); writeState(file, latest);
