@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import { DeltaEngine } from '../worker/engine.mjs';
 
 const engine = new DeltaEngine();
+// Testnet sizing now correctly requires a verified execution product. Keep the
+// shared fixture explicit so these tests exercise sizing after the route gate.
+engine.productMap.set('BABABUSD', {
+  id: 90001,
+  marketDataProductId: 90001,
+  executionProductAvailable: true,
+  contract_value: '1',
+  notional_type: 'vanilla'
+});
 const account = { equity: 1000, available: 1000 };
 const settings = { risk_pct: 1, max_leverage: 3 };
 
