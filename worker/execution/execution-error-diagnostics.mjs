@@ -1,11 +1,11 @@
 const safeText = value => String(value ?? '')
-  .replace(/(api[-_ ]?key|api[-_ ]?secret|signature|authorization|password|token)\\s*[:=]\\s*["']?[^,\\s"'&]+/gi, '$1=[REDACTED]')
-  .replace(/Bearer\\s+\\S+/gi, 'Bearer [REDACTED]')
-  .replace(/[\\r\\n\\t]+/g, ' ')
+  .replace(/(api[-_ ]?key|api[-_ ]?secret|signature|authorization|password|token)\s*[:=]\s*["']?[^,\s"'&]+/gi, '$1=[REDACTED]')
+  .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+  .replace(/[\r\n\t]+/g, ' ')
   .slice(0, 240);
 
 const SAFE_DETAIL_KEYS = new Set([
-  'code', 'name', 'message', 'error_code', 'error_message',
+  'code', 'name', 'message', 'error', 'error_code', 'error_message',
   'status', 'success', 'reason', 'type', 'field', 'parameter'
 ]);
 
@@ -41,6 +41,6 @@ export function buildExecutionFailureDiagnostics(error) {
     deltaError: safeDeltaDetails(error?.details),
     orderRoutingAttempted: error?.orderRoutingAttempted === true,
     ambiguous: error?.ambiguous === true,
-    doNotBlindlyRetry: error?.ambiguous === true || error?.orderRoutingAttempted === true && status === null
+    doNotBlindlyRetry: error?.ambiguous === true || (error?.orderRoutingAttempted === true && status === null)
   };
 }
