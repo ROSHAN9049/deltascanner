@@ -78,6 +78,7 @@ export class DeltaAdapter {
       throw new Error('Delta Testnet private API unavailable: DELTA_TESTNET_API_KEY and/or DELTA_TESTNET_API_SECRET is missing');
     }
     const execute = async () => {
+      let expiredSignatureRetryUsed = false;
       for (let attempt = 0; attempt < 6; attempt++) {
         const query = encodeQuery(params);
         const payload = bodyText(body);
@@ -128,6 +129,16 @@ export class DeltaAdapter {
         }
         const apiErrorCode = String((data && data.error && data.error.code) || '');
         const apiErrorMessage = String((data && data.error && (data.error.message || data.error.code)) || ('HTTP_' + response.status));
+        // Delta signs requests with epoch seconds. If the first private call
+        // reveals server clock skew via its Date header and Delta rejects the
+        // signature as expired, retry once using the offset just learned.
+        // Never retry indefinitely or downgrade an authentication failure.
+        if (apiErrorCode.toLowerCase() === 'expired_signature' &&
+            Number.isFinite(Date.parse(String(serverDate || ''))) &&
+            !expiredSignatureRetryUsed && attempt < 5) {
+          expiredSignatureRetryUsed = true;
+          continue;
+        }
         const err = new Error(apiErrorMessage);
         err.code = apiErrorCode || 'http_error';
         err.status = response.status;

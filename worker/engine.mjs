@@ -5042,12 +5042,59 @@ export class DeltaEngine {
   }
 
   async reconcile() {
-    const [positions, orders, fills] = await Promise.all([
-      this.adapter.marginedPositions(),
-      this.adapter.openOrders(),
-      this.adapter.fills()
-    ]);
-    const exchangePositions = Array.isArray(positions) ? positions.filter(p => Math.abs(n(p.size)) > 0) : [];
+    // Fetch each private endpoint independently. A positions failure is
+    // critical because no position snapshot may be assumed empty; orders and
+    // fills are auxiliary and must not prevent a valid position snapshot from
+    // being reconciled.
+    let positions = null;
+    let orders = [];
+    let fills = [];
+    let positionsError = null;
+    let ordersError = null;
+    let fillsError = null;
+    try {
+      positions = await this.adapter.marginedPositions();
+    } catch (error) {
+      positionsError = error;
+      await this.log('ERROR', 'Delta position reconciliation endpoint failed', {
+        endpoint: 'GET /v2/positions/margined',
+        error: String(error?.message || error).slice(0, 300),
+        code: error?.code || null,
+        status: error?.status || null,
+        details: error?.details || null
+      }).catch(() => {});
+    }
+    try {
+      orders = await this.adapter.openOrders();
+    } catch (error) {
+      ordersError = error;
+      await this.log('WARN', 'Delta open-orders reconciliation endpoint failed', {
+        endpoint: 'GET /v2/orders',
+        error: String(error?.message || error).slice(0, 300),
+        code: error?.code || null,
+        status: error?.status || null,
+        details: error?.details || null
+      }).catch(() => {});
+    }
+    try {
+      fills = await this.adapter.fills();
+    } catch (error) {
+      fillsError = error;
+      await this.log('WARN', 'Delta fills reconciliation endpoint failed', {
+        endpoint: 'GET /v2/fills',
+        error: String(error?.message || error).slice(0, 300),
+        code: error?.code || null,
+        status: error?.status || null,
+        details: error?.details || null
+      }).catch(() => {});
+    }
+    if (positionsError) throw positionsError;
+    if (!Array.isArray(positions)) {
+      throw new Error('Delta positions reconciliation returned a malformed response; refusing an empty-account assumption');
+    }
+    const ordersAvailable = !ordersError && Array.isArray(orders);
+    const fillsAvailable = !fillsError && Array.isArray(fills);
+    const exchangePositions = positions.filter(p => Math.abs(n(p.size)) > 0);
     const local = await db.select('dd_positions', 'qty=gt.0&order=updated_at.desc');
     // The Options executor owns its complete exit/protection lifecycle. Run it
     // once per reconciliation cycle; never route Options rows through Futures.
@@ -5067,13 +5114,37 @@ export class DeltaEngine {
       }
       if (ep) {
         await this.managePositionRow(row, ep, this.currentSettings || {});
+      } else if (ordersAvailable && fillsAvailable) {
+        await this.finalizeClosedTrade(row, fills, orders);
       } else {
-        await this.finalizeClosedTrade(row, Array.isArray(fills) ? fills : [], Array.isArray(orders) ? orders : []);
+        await this.log('WARN', 'Position close finalization deferred because order/fill reconciliation is incomplete', {
+          symbol: row.symbol,
+          ordersAvailable,
+          fillsAvailable,
+          executionBlocked: true
+        }).catch(() => {});
       }
     }
-    const recentHistory = await this.adapter.historyOrders().catch(() => []);
-    const allOrders = [...(Array.isArray(orders) ? orders : []), ...(Array.isArray(recentHistory) ? recentHistory : [])];
+    let recentHistory = [];
+    try {
+      recentHistory = await this.adapter.historyOrders();
+    } catch (error) {
+      await this.log('WARN', 'Delta order-history reconciliation endpoint failed', {
+        endpoint: 'GET /v2/orders/history',
+        error: String(error?.message || error).slice(0, 300),
+        code: error?.code || null,
+        status: error?.status || null
+      }).catch(() => {});
+    }
+    const allOrders = [...(ordersAvailable ? orders : []), ...(Array.isArray(recentHistory) ? recentHistory : [])];
     for (const ep of exchangePositions) {
+      if (!ordersAvailable) {
+        await this.log('WARN', 'Position ownership recovery deferred because open-order reconciliation is unavailable', {
+          symbol: String(ep.product_symbol || ep.symbol || ''),
+          executionBlocked: true
+        }).catch(() => {});
+        continue;
+      }
       const symbol = String(ep.product_symbol || ep.symbol || '');
       const known = (local || []).some(p => String(p.symbol) === symbol);
       if (known) continue;
