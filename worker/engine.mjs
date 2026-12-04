@@ -166,7 +166,8 @@ function safeMaintenanceError(error) {
   if (process.env.SUPABASE_DB_URL) message = message.split(process.env.SUPABASE_DB_URL).join('[REDACTED]');
   return message
     .replace(/postgres(?:ql)?:\/\/[^\s"'\x60]+/gi, '[REDACTED DATABASE URL]')
-    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\r
+\t]+/g, ' ')
     .slice(0, 300);
 }
 
@@ -1255,9 +1256,11 @@ export class DeltaEngine {
     if (executionMode === 'testnet') {
       try {
         const testnetRows = await this.adapter.executionProducts();
-        executionProducts = (Array.isArray(testnetRows) ? testnetRows : []).filter(isEligibleDeltaTestnetPerpetualProduct);\n        replaceVerifiedDeltaTestnetFutureProducts(executionProducts);
+        executionProducts = (Array.isArray(testnetRows) ? testnetRows : []).filter(isEligibleDeltaTestnetPerpetualProduct);
+        replaceVerifiedDeltaTestnetFutureProducts(executionProducts);
       } catch (error) {
-        replaceVerifiedDeltaTestnetFutureProducts([]);\n        executionCatalogError = String(error?.message || error).slice(0, 220);
+        replaceVerifiedDeltaTestnetFutureProducts([]);
+        executionCatalogError = String(error?.message || error).slice(0, 220);
         await this.log('WARN', 'Delta Testnet product catalogue unavailable; all new entries remain scan-only', {
           error: executionCatalogError,
           executionLocked: true
@@ -1329,7 +1332,8 @@ export class DeltaEngine {
       active: active.length,
       marketDataProducts: marketProducts.length,
       testnetExecutionProducts: testnetBySymbol.size,
-      testnetExecutionSymbols: [...testnetBySymbol.keys()].sort(),\n      testnetVerifiedDynamicSymbols: replaceVerifiedDeltaTestnetFutureProducts(executionProducts),
+      testnetExecutionSymbols: [...testnetBySymbol.keys()].sort(),
+      testnetVerifiedDynamicSymbols: replaceVerifiedDeltaTestnetFutureProducts(executionProducts),
       testnetAllowlistExpected: DELTA_TESTNET_FUTURES_ALLOWLIST,
       testnetAllowlistAvailable: availableTestnetAllowlistSymbols,
       testnetAllowlistAvailableCount: availableTestnetAllowlistSymbols.length,
