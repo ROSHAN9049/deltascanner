@@ -78,7 +78,7 @@ function fixtures(overrides = {}) {
 }
 
 test('Guarded Auto accepts verified Testnet symbols and all four enabled strategies', async () => {
-  const { auto } = fixtures();
+  const { auto, state } = fixtures();
   for (const [strategy, symbol] of [
     ['MOMENTUM', 'BTCUSD'], ['SCALPING', 'LINKUSD'],
     ['GRID', 'AVAXUSD'], ['OPTIONS', 'C-BTC-90000-010127']
@@ -88,8 +88,8 @@ test('Guarded Auto accepts verified Testnet symbols and all four enabled strateg
     assert.equal(result.symbol, symbol);
     assert.equal(result.settings.max_open_positions, 16);
   }
-  assert.match((await Promise.resolve(auto)).constructor.name, /Object/);
-  assert.match((await Promise.resolve(auto)).constructor.name, /Object/);
+  assert.match(state.lastSettingsSelect, /grid_enabled/);
+  assert.match(state.lastSettingsSelect, /options_enabled/);
   await assert.rejects(auto.assertEntryAllowed({
     strategy: 'MOMENTUM', symbol: 'NVDAXUSD', stage: 'CONFIRMED'
   }), /GUARDED_SYMBOL_NOT_ALLOWED/);
