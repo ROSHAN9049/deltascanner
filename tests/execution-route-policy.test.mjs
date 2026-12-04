@@ -12,7 +12,8 @@ import {
   DEFAULT_DELTA_TESTNET_GRID_SYMBOL_POOL,
   resolveDeltaTestnetGridSymbolPool,
   parseGridMaxConcurrentSymbols,
-  normalizeDeltaTestnetProductSymbol
+  normalizeDeltaTestnetProductSymbol,
+  replaceVerifiedDeltaTestnetFutureProducts
 } from '../worker/execution/execution-route-policy.mjs';
 
 test('direct order routing requires both the explicit TESTNET environment and testnet execution mode', () => {
@@ -76,13 +77,30 @@ test('Testnet route requires exact allowlisted, live operational and non-reduce-
   };
   assert.equal(isEligibleDeltaTestnetPerpetualProduct(valid), true);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, symbol: 'BTCUSD' }), true);
-  assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, symbol: 'SNDKBUSD' }), false);
+  assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, symbol: 'SNDKBUSD' }), true);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, symbol: 'ETHUSD', state: 'prelaunch' }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, symbol: 'SOLUSD', trading_status: 'suspended' }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, id: null }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, trading_status: 'suspended' }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: true }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: undefined }), false);
+});
+
+test('dynamic verified Testnet catalogue adds only live operational perpetual symbols with valid product IDs', () => {
+  const extra = {
+    symbol: 'SNDKBUSD', id: 987654, contract_type: 'perpetual_futures',
+    state: 'live', trading_status: 'operational',
+    only_reduce_only_orders_allowed: false
+  };
+  assert.equal(isAllowedDeltaTestnetFutureSymbol('SNDKBUSD'), false);
+  assert.deepEqual(replaceVerifiedDeltaTestnetFutureProducts([extra]), ['SNDKBUSD']);
+  assert.equal(isAllowedDeltaTestnetFutureSymbol('SNDKBUSD'), true);
+  assert.deepEqual(replaceVerifiedDeltaTestnetFutureProducts([
+    { ...extra, trading_status: 'suspended' },
+    { ...extra, symbol: 'BADUSD', id: 0 }
+  ]), []);
+  assert.equal(isAllowedDeltaTestnetFutureSymbol('SNDKBUSD'), false);
+  assert.equal(isAllowedDeltaTestnetFutureSymbol('BTCUSD'), true);
 });
 
 test('freshness gate rejects missing, stale, or materially future market ticks', () => {
