@@ -21,6 +21,7 @@ test('emergency stop preserves GRID strategy attribution instead of relabeling i
 
 function fixtures(overrides = {}) {
   const state = {
+    lastSettingsSelect: '',
     enabled: true, auto_trade: true, emergency_stop: false,
     guarded_auto_enabled: true, guarded_estop_active: false,
     momentum_enabled: true, scalping_enabled: true, grid_enabled: true, options_enabled: true,
@@ -31,8 +32,8 @@ function fixtures(overrides = {}) {
   Object.assign(state, overrides.settings || {});
   let activeReservation = null;
   const db = {
-    async select(table) {
-      if (table === 'dd_settings') return [state];
+    async select(table, query) {
+      if (table === 'dd_settings') { state.lastSettingsSelect = query; return [state]; }
       if (table === 'dd_guarded_auto_reservations') {
         return activeReservation ? [{ client_order_id: activeReservation }] : [];
       }
@@ -77,7 +78,7 @@ function fixtures(overrides = {}) {
 }
 
 test('Guarded Auto accepts verified Testnet symbols and all four enabled strategies', async () => {
-  const { auto } = fixtures();
+  const { auto, state } = fixtures();
   for (const [strategy, symbol] of [
     ['MOMENTUM', 'BTCUSD'], ['SCALPING', 'LINKUSD'],
     ['GRID', 'AVAXUSD'], ['OPTIONS', 'C-BTC-90000-010127']
@@ -87,6 +88,8 @@ test('Guarded Auto accepts verified Testnet symbols and all four enabled strateg
     assert.equal(result.symbol, symbol);
     assert.equal(result.settings.max_open_positions, 16);
   }
+  assert.match(state.lastSettingsSelect, /grid_enabled/);
+  assert.match(state.lastSettingsSelect, /options_enabled/);
   await assert.rejects(auto.assertEntryAllowed({
     strategy: 'MOMENTUM', symbol: 'NVDAXUSD', stage: 'CONFIRMED'
   }), /GUARDED_SYMBOL_NOT_ALLOWED/);

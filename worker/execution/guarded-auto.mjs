@@ -99,7 +99,7 @@ export function createGuardedAuto({
   async function settings() {
     const rows = await database.select(
       'dd_settings',
-      'id=eq.1&select=id,enabled,auto_trade,emergency_stop,last_tick_at,guarded_auto_enabled,momentum_enabled,scalping_enabled,guarded_estop_active'
+      'id=eq.1&select=id,enabled,auto_trade,emergency_stop,last_tick_at,guarded_auto_enabled,momentum_enabled,scalping_enabled,grid_enabled,options_enabled,guarded_estop_active'
     );
     if (!Array.isArray(rows) || rows.length !== 1) throw new Error('Guarded Auto settings unavailable');
     return rows[0];
