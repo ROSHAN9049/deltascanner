@@ -21,6 +21,33 @@ export const DELTA_TESTNET_FUTURES_ALLOWLIST = Object.freeze([
 ]);
 
 const allowedSymbols = new Set(DELTA_TESTNET_FUTURES_ALLOWLIST);
+const verifiedCatalogSymbols = new Set();
+
+// Replace the runtime overlay only with products returned by the authenticated
+// worker's Delta India Testnet catalogue and independently verified as live,
+// operational, and order-enabled. The static set remains a compatibility
+// fallback, but cannot bypass resolveProduct's live metadata verification.
+export function isValidDeltaTestnetPerpetualProduct(product) {
+  const symbol = normalizeDeltaSymbol(product?.symbol || product?.product_symbol);
+  const id = Number(product?.id ?? product?.product_id);
+  const onlyReduceOnly = product?.only_reduce_only_orders_allowed ??
+    product?.product_specs?.only_reduce_only_orders_allowed;
+  return Boolean(symbol) && Number.isSafeInteger(id) && id > 0 &&
+    String(product?.contract_type || '').toLowerCase() === 'perpetual_futures' &&
+    String(product?.state || '').toLowerCase() === 'live' &&
+    String(product?.trading_status || '').toLowerCase() === 'operational' &&
+    onlyReduceOnly === false;
+}
+
+export function replaceVerifiedDeltaTestnetFutureProducts(products = []) {
+  verifiedCatalogSymbols.clear();
+  for (const product of Array.isArray(products) ? products : []) {
+    if (isValidDeltaTestnetPerpetualProduct(product)) {
+      verifiedCatalogSymbols.add(normalizeDeltaSymbol(product?.symbol || product?.product_symbol));
+    }
+  }
+  return Object.freeze([...verifiedCatalogSymbols].sort());
+}
 
 // Guarded Auto deliberately has a narrower universe than the legacy Testnet
 // scanner. Other existing read-only/signal routes are not widened by this set.
@@ -96,7 +123,8 @@ export function resolveDirectDeltaExecutionEnabled(environment, mode) {
 }
 
 export function isAllowedDeltaTestnetFutureSymbol(symbol) {
-  return allowedSymbols.has(normalizeDeltaSymbol(symbol));
+  const normalized = normalizeDeltaSymbol(symbol);
+  return allowedSymbols.has(normalized) || verifiedCatalogSymbols.has(normalized);
 }
 
 /**
@@ -122,15 +150,8 @@ export function parseDeltaTestnetGridSymbols(value) {
 
 export function isEligibleDeltaTestnetPerpetualProduct(product) {
   const symbol = normalizeDeltaSymbol(product?.symbol || product?.product_symbol);
-  const id = Number(product?.id ?? product?.product_id);
-  const onlyReduceOnly = product?.only_reduce_only_orders_allowed ??
-    product?.product_specs?.only_reduce_only_orders_allowed;
   return isAllowedDeltaTestnetFutureSymbol(symbol) &&
-    Number.isSafeInteger(id) && id > 0 &&
-    String(product?.contract_type || '').toLowerCase() === 'perpetual_futures' &&
-    String(product?.state || '').toLowerCase() === 'live' &&
-    String(product?.trading_status || '').toLowerCase() === 'operational' &&
-    onlyReduceOnly === false;
+    isValidDeltaTestnetPerpetualProduct(product);
 }
 
 export function isMarketTickFresh(lastTickAt, now = Date.now()) {

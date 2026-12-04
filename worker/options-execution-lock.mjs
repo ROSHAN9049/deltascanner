@@ -15,8 +15,8 @@ export const OPTIONS_DATABASE_EXECUTION_LOCK_REASON =
 
 export function getOptionsExecutionMode(env = process.env) {
   const value = String(env?.OPTIONS_EXECUTION_MODE ?? 'disabled').trim().toLowerCase();
-  // Delta India Testnet is provisioned through Demo credentials and the
-  // dedicated Testnet REST host. Treat "testnet" as the Demo execution alias.
+  // Delta India Testnet may use Demo as its execution alias, but the Options
+  // strategy must still be explicitly opted into Demo mode.
   if (value === 'testnet') return 'demo';
   return ['disabled', 'demo', 'live'].includes(value) ? value : 'disabled';
 }
@@ -26,8 +26,8 @@ export function isOptionsDemoExecution(env = process.env) {
 }
 
 export function getOptionsDemoCredentialsGate(env = process.env) {
-  const hasApiKey = Boolean(String(env?.DELTA_DEMO_API_KEY ?? '').trim());
-  const hasApiSecret = Boolean(String(env?.DELTA_DEMO_API_SECRET ?? '').trim());
+  const hasApiKey = Boolean(String(env?.DELTA_DEMO_API_KEY ?? env?.DELTA_TESTNET_API_KEY ?? '').trim());
+  const hasApiSecret = Boolean(String(env?.DELTA_DEMO_API_SECRET ?? env?.DELTA_TESTNET_API_SECRET ?? '').trim());
   return Object.freeze({
     allowed: hasApiKey && hasApiSecret,
     hasApiKey,
@@ -49,6 +49,7 @@ export function getOptionsExecutionGate(env = process.env) {
   const deltaMode = String(env?.DELTA_EXECUTION_MODE ?? '').trim().toLowerCase();
   const environment = String(env?.DELTA_ENVIRONMENT ?? '').trim().toUpperCase();
   const flag = String(env?.OPTIONS_EXECUTION_ALLOWED ?? '').trim().toLowerCase();
+  const flagEnabled = flag === 'true';
   const credentials = getOptionsDemoCredentialsGate(env);
   const base = String(env?.DELTA_TESTNET_REST_BASE ?? DELTA_INDIA_TESTNET_REST_BASE)
     .trim();
@@ -57,7 +58,7 @@ export function getOptionsExecutionGate(env = process.env) {
   const allowed = optionsMode === 'demo' &&
     deltaMode === 'testnet' &&
     environment === 'TESTNET' &&
-    flag === 'true' &&
+    flagEnabled &&
     credentials.allowed &&
     restBaseMatched &&
     exitMonitorEnabled;
@@ -66,7 +67,7 @@ export function getOptionsExecutionGate(env = process.env) {
   else if (optionsMode !== 'demo') reason = OPTIONS_EXECUTION_LOCK_REASON;
   else if (deltaMode !== 'testnet' || environment !== 'TESTNET') reason = 'Options Demo mode requires DELTA_EXECUTION_MODE=testnet and DELTA_ENVIRONMENT=TESTNET';
   else if (!restBaseMatched) reason = 'Options Demo mode is pinned to the Delta India Testnet REST endpoint';
-  else if (flag !== 'true') reason = 'OPTIONS_EXECUTION_ALLOWED=true is required for Demo Options execution';
+  else if (!flagEnabled) reason = 'OPTIONS_EXECUTION_ALLOWED=true is required for Demo Options execution';
   else if (!credentials.allowed) reason = credentials.reason;
   else if (!exitMonitorEnabled) reason = 'OPTIONS_EXIT_MONITOR_ENABLED=true is mandatory for Demo Options entries';
   return Object.freeze({
@@ -74,7 +75,7 @@ export function getOptionsExecutionGate(env = process.env) {
     mode: optionsMode,
     deltaMode,
     environment,
-    flagEnabled: flag === 'true',
+    flagEnabled,
     credentialsConfigured: credentials.allowed,
     demoApiKeyConfigured: credentials.hasApiKey,
     demoApiSecretConfigured: credentials.hasApiSecret,
