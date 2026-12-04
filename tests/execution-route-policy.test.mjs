@@ -7,6 +7,8 @@ import {
   isAllowedDeltaTestnetFutureSymbol,
   parseDeltaTestnetGridSymbols,
   isEligibleDeltaTestnetPerpetualProduct,
+  isValidDeltaTestnetPerpetualProduct,
+  replaceVerifiedDeltaTestnetFutureProducts,
   isMarketTickFresh,
   resolveDirectDeltaExecutionEnabled,
   DEFAULT_DELTA_TESTNET_GRID_SYMBOL_POOL,
@@ -83,6 +85,23 @@ test('Testnet route requires exact allowlisted, live operational and non-reduce-
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, trading_status: 'suspended' }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: true }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: undefined }), false);
+});
+
+test('dynamic Testnet catalogue admits newly listed live operational perpetuals only after metadata verification', () => {
+  const newProduct = {
+    symbol: 'DOGSUSD', id: 70001, contract_type: 'perpetual_futures',
+    state: 'live', trading_status: 'operational',
+    only_reduce_only_orders_allowed: false
+  };
+  assert.equal(isEligibleDeltaTestnetPerpetualProduct(newProduct), false);
+  assert.equal(isValidDeltaTestnetPerpetualProduct(newProduct), true);
+  assert.deepEqual(replaceVerifiedDeltaTestnetFutureProducts([newProduct]), ['DOGSUSD']);
+  assert.equal(isAllowedDeltaTestnetFutureSymbol('DOGSUSD'), true);
+  assert.equal(isEligibleDeltaTestnetPerpetualProduct(newProduct), true);
+  assert.deepEqual(replaceVerifiedDeltaTestnetFutureProducts([
+    { ...newProduct, trading_status: 'suspended' }
+  ]), []);
+  assert.equal(isAllowedDeltaTestnetFutureSymbol('DOGSUSD'), false);
 });
 
 test('freshness gate rejects missing, stale, or materially future market ticks', () => {
