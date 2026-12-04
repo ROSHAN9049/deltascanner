@@ -54,17 +54,13 @@ export function getOptionsExecutionGate(env = process.env) {
   const environment = String(env?.DELTA_ENVIRONMENT ?? '').trim().toUpperCase();
   const explicitTestnet = deltaMode === 'testnet' && environment === 'TESTNET';
   const flag = String(env?.OPTIONS_EXECUTION_ALLOWED ?? '').trim().toLowerCase();
-  const flagEnabled = flag === 'true' || (flag === '' && explicitTestnet);
+  const flagEnabled = flag === 'true';
   const credentials = getOptionsDemoCredentialsGate(env);
   const base = String(env?.DELTA_TESTNET_REST_BASE ?? DELTA_INDIA_TESTNET_REST_BASE)
     .trim();
   const restBaseMatched = base === DELTA_INDIA_TESTNET_REST_BASE;
   const exitMonitorFlag = String(env?.OPTIONS_EXIT_MONITOR_ENABLED ?? '').trim().toLowerCase();
-  // The worker's reconciliation loop invokes monitorOptionsExits() on every
-  // private reconciliation pass. Only an explicit false disables this
-  // built-in Testnet exit monitor by default.
-  const exitMonitorEnabled = exitMonitorFlag === 'true' ||
-    (exitMonitorFlag === '' && explicitTestnet);
+  const exitMonitorEnabled = exitMonitorFlag === 'true';
   const allowed = optionsMode === 'demo' &&
     deltaMode === 'testnet' &&
     environment === 'TESTNET' &&
