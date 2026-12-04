@@ -71,7 +71,9 @@ test('explicit Testnet profile defaults Options to Demo and reuses Testnet crede
     DELTA_ENVIRONMENT: 'TESTNET',
     DELTA_TESTNET_API_KEY: 'testnet-key',
     DELTA_TESTNET_API_SECRET: 'testnet-secret',
-    DELTA_TESTNET_REST_BASE: 'https://cdn-ind.testnet.deltaex.org'
+    DELTA_TESTNET_REST_BASE: 'https://cdn-ind.testnet.deltaex.org',
+    OPTIONS_EXECUTION_ALLOWED: 'true',
+    OPTIONS_EXIT_MONITOR_ENABLED: 'true'
   };
   assert.equal(getOptionsExecutionMode(env), 'demo');
   const gate = getOptionsExecutionGate(env);
