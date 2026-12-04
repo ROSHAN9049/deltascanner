@@ -136,6 +136,7 @@ export function createDeltaExecutor({
   const historicalEntryLookupLogged = new Set();
   let productsCache = [];
   let productsCachedAt = 0;
+  let serverClockOffsetMs = 0;
 
   function assertConfigured() {
     return assertDeltaTestnetConfiguration(env);
@@ -205,35 +206,48 @@ export function createDeltaExecutor({
     const credentials = assertConfigured();
     const query = encodeQuery(params);
     const payload = body === null || body === undefined ? '' : JSON.stringify(body);
-    const timestamp = String(Math.floor(now() / 1000));
-    const signature = deltaHmacSha256(credentials.apiSecret, method + timestamp + path + query + payload);
-    const headers = {
-      Accept: 'application/json',
-      'User-Agent': 'DealDost-Delta-Testnet/1.0',
-      'api-key': credentials.apiKey,
-      signature,
-      timestamp
-    };
-    if (body !== null && body !== undefined) headers['Content-Type'] = 'application/json';
+    let expiredSignatureRetryUsed = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const timestamp = String(Math.floor((now() + serverClockOffsetMs) / 1000));
+      const signature = deltaHmacSha256(credentials.apiSecret, method + timestamp + path + query + payload);
+      const headers = {
+        Accept: 'application/json',
+        'User-Agent': 'DealDost-Delta-Testnet/1.0',
+        'api-key': credentials.apiKey,
+        signature,
+        timestamp
+      };
+      if (body !== null && body !== undefined) headers['Content-Type'] = 'application/json';
 
-    const response = await fetchImpl(DELTA_TESTNET_REST_BASE + path + query, {
-      method,
-      headers,
-      body: body === null || body === undefined ? undefined : payload
-    });
-    const rawText = await response.text();
-    let data = null;
-    try { data = rawText ? JSON.parse(rawText) : null; } catch {}
-    if (!response.ok || data?.success === false) {
-      const code = stringOrEmpty(data?.error?.code || data?.error?.name);
-      const reason = stringOrEmpty(data?.error?.message || data?.error?.code || data?.message);
-      const error = new Error('Delta Testnet ' + method + ' ' + path + ' failed (' +
-        response.status + '): ' + (code || reason || 'request_failed'));
-      error.status = response.status;
-      error.code = code || 'delta_testnet_request_failed';
-      throw error;
+      const response = await fetchImpl(DELTA_TESTNET_REST_BASE + path + query, {
+        method,
+        headers,
+        body: body === null || body === undefined ? undefined : payload
+      });
+      const serverDate = response.headers?.get?.('date') || null;
+      const parsedServerDate = serverDate ? Date.parse(serverDate) : NaN;
+      if (Number.isFinite(parsedServerDate)) serverClockOffsetMs = parsedServerDate - now();
+      const rawText = await response.text();
+      let data = null;
+      try { data = rawText ? JSON.parse(rawText) : null; } catch {}
+      if (!response.ok || data?.success === false) {
+        const code = stringOrEmpty(data?.error?.code || data?.error?.name);
+        const reason = stringOrEmpty(data?.error?.message || data?.error?.code || data?.message);
+        if (code.toLowerCase() === 'expired_signature' &&
+            Number.isFinite(parsedServerDate) && !expiredSignatureRetryUsed && attempt === 0) {
+          expiredSignatureRetryUsed = true;
+          continue;
+        }
+        const error = new Error('Delta Testnet ' + method + ' ' + path + ' failed (' +
+          response.status + '): ' + (code || reason || 'request_failed'));
+        error.status = response.status;
+        error.code = code || 'delta_testnet_request_failed';
+        error.details = data?.error || data;
+        throw error;
+      }
+      return data || { success: true, result: null };
     }
-    return data || { success: true, result: null };
+    throw new Error('Delta Testnet request exhausted its one-time server-clock signature retry');
   }
 
   async function requestDemoOptions(method, path, params = {}, body = null) {
