@@ -10,6 +10,7 @@ const hadSupabaseDbUrl = Object.prototype.hasOwnProperty.call(process.env, 'SUPA
 process.env.DATABASE_URL = 'postgres://retention-test:secret@127.0.0.1/test';
 
 const engineSource = await readFile(new URL('../worker/engine.mjs', import.meta.url), 'utf8');
+const retentionMigration = await readFile(new URL('../db/migrations/20261127000100_free_tier_retention_cron.sql', import.meta.url), 'utf8');
 
 async function run(name, callback) {
   await callback();
@@ -17,6 +18,15 @@ async function run(name, callback) {
 }
 
 try {
+  await run('IV history is permanently excluded from worker and cron retention', async () => {
+    assert.doesNotMatch(engineSource, /DELETE\s+FROM\s+public\.dd_iv_history/i,
+      'worker retention must never delete IV history');
+    assert.doesNotMatch(retentionMigration, /DELETE\s+FROM\s+public\.dd_iv_history/i,
+      'database cron must never delete IV history');
+    assert.match(retentionMigration, /dd_iv_history/,
+      'cron allowlist must continue explicitly protecting IV history');
+  });
+
   await run('stage history includes WATCH rows for deduplication', async () => {
     assert.doesNotMatch(
       engineSource,
@@ -65,7 +75,6 @@ try {
             return { rows: [] };
           }
           if (/DELETE FROM public\.dd_engine_logs/i.test(sql)) return { rows: [] };
-          if (/DELETE FROM public\.dd_iv_history/i.test(sql)) return { rows: [] };
           if (/DELETE FROM public\.dd_option_cache/i.test(sql)) return { rows: [] };
           throw new Error('Unexpected SQL in env-fallback test');
         }
@@ -87,7 +96,6 @@ try {
     const logs = [];
     let signalBatchNumber = 0;
     let engineLogBatchNumber = 0;
-    let ivHistoryBatchNumber = 0;
     let optionCacheBatchNumber = 0;
     engine.maintenanceLog = async (level, message, data = {}) => logs.push({ level, message, data });
     engine.getMaintenancePool = async () => ({
@@ -108,12 +116,6 @@ try {
             rows: Array.from({ length: engineLogBatchNumber === 1 ? 5000 : 5 }, (_, index) => ({ id: index + 1 }))
           };
         }
-        if (/DELETE FROM public\.dd_iv_history/i.test(sql)) {
-          ivHistoryBatchNumber += 1;
-          return {
-            rows: Array.from({ length: ivHistoryBatchNumber === 1 ? 5000 : 2 }, (_, index) => ({ id: index + 1 }))
-          };
-        }
         if (/DELETE FROM public\.dd_option_cache/i.test(sql)) {
           optionCacheBatchNumber += 1;
           return { rows: Array.from({ length: optionCacheBatchNumber === 1 ? 5000 : 3 }, (_, index) => ({ cache_key: String(index) })) };
@@ -127,28 +129,23 @@ try {
     assert.equal(result.effectiveDays, 7);
     assert.equal(result.totalDeleted, 5001);
     assert.equal(result.totalEngineLogsDeleted, 5005);
-    assert.equal(result.totalIvHistoryDeleted, 5002);
     assert.equal(result.totalOptionCacheDeleted, 5003);
     const deleteCalls = calls.filter(call => /DELETE FROM/i.test(call.sql));
     const signalDeleteCalls = deleteCalls.filter(call => /DELETE FROM public\.dd_signals/i.test(call.sql));
     const logDeleteCalls = deleteCalls.filter(call => /DELETE FROM public\.dd_engine_logs/i.test(call.sql));
-    const ivHistoryDeleteCalls = deleteCalls.filter(call => /DELETE FROM public\.dd_iv_history/i.test(call.sql));
     const optionCacheDeleteCalls = deleteCalls.filter(call => /DELETE FROM public\.dd_option_cache/i.test(call.sql));
     assert.equal(signalDeleteCalls.length, 2, '5001 signal rows must be deleted in two bounded batches');
     assert.equal(logDeleteCalls.length, 2, '5005 engine log rows must be deleted in two bounded batches');
-    assert.equal(ivHistoryDeleteCalls.length, 2, '5002 IV history rows must be deleted in two bounded batches');
     assert.equal(optionCacheDeleteCalls.length, 2, '5003 option-cache rows must be deleted in two bounded batches');
     for (const call of deleteCalls) {
-      const expectedDays = /DELETE FROM public\.dd_iv_history/i.test(call.sql) ? 30 : /DELETE FROM public\.dd_option_cache/i.test(call.sql) ? 3 : 7;
+      const expectedDays = /DELETE FROM public\.dd_option_cache/i.test(call.sql) ? 3 : 7;
       assert.deepEqual(call.params, [expectedDays, 5000]);
     }
     assert.ok(logDeleteCalls.every(call => /created_at < NOW\(\)/i.test(call.sql)));
-    assert.ok(ivHistoryDeleteCalls.every(call => /observed_at < NOW\(\)/i.test(call.sql)));
     assert.ok(deleteCalls.every(call => !/dd_trades|dd_positions|dd_orders|dd_tradetron_events|position_ledger|webhook_events|system_meta/i.test(call.sql)));
     assert.ok(logs.some(log => /Critical row-count threshold exceeded/.test(log.message)));
     assert.ok(logs.some(log => /\[Retention\] Deleted 5000 rows/.test(log.message)));
     assert.ok(logs.some(log => /\[Retention\] Deleted 5000 engine log rows/.test(log.message)));
-    assert.ok(logs.some(log => /\[Retention\] Deleted 5000 IV history rows/.test(log.message)));
   });
 
   await run('disk monitor pauses signal history at high size and preserves configured retention at critical count', async () => {
@@ -246,7 +243,6 @@ try {
         if (/SELECT COUNT\(\*\)::text AS signal_rows/i.test(sql)) return { rows: [{ signal_rows: '100' }] };
         if (/WITH batch AS/i.test(sql) && /DELETE FROM public\.dd_signals/i.test(sql)) return { rows: [] };
         if (/DELETE FROM public\.dd_engine_logs/i.test(sql)) return { rows: [] };
-        if (/DELETE FROM public\.dd_iv_history/i.test(sql)) return { rows: [] };
         if (/DELETE FROM public\.dd_option_cache/i.test(sql)) return { rows: [] };
         throw new Error('Unexpected SQL in retention health summary test');
       }

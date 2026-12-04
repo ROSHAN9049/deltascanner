@@ -21,7 +21,7 @@
     "diagnose:failed-signals": "node scripts/diagnose-failed-signals.mjs",
     "score:distribution": "node scripts/score-distribution.mjs --database",
     "start:api": "node server/hostless-api.mjs",
-    "start:worker": "node --max-old-space-size=320 worker/index.mjs"
+    "start:worker": "node --max-old-space-size=220 worker/index.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
