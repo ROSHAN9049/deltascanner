@@ -40,7 +40,7 @@ import { projectCanonicalDeltaBrackets } from './execution/delta-position-projec
 import { resolveBracketChildOrderIds } from './execution/bracket-child-order-ids.mjs';
 import { manageDeltaTestnetMultiGrid } from './execution/delta-multi-grid-engine.mjs';
 import { calculateAutoGridRange, calculateAtrGridRange, hasGridAutoRangeExposure, isAutoGridRangeRefreshDue, isGridAtrSnapshotRefreshRequired, selectLatestCompletedDailyCandle, utcDayKey } from '../shared/grid-auto-range.js';
-import { assertDirectDeltaExecutionMode, getExecutionRouteBlockReason, DELTA_TESTNET_FUTURES_ALLOWLIST, isAllowedDeltaTestnetFutureSymbol, isEligibleDeltaTestnetPerpetualProduct, isMarketTickFresh, replaceVerifiedDeltaTestnetFutureProducts, canStartWorkerInExecutionProfile, normalizeDeltaTestnetProductSymbol } from './execution/execution-route-policy.mjs';
+import { assertDirectDeltaExecutionMode, getExecutionRouteBlockReason, DELTA_TESTNET_FUTURES_ALLOWLIST, isAllowedDeltaTestnetFutureSymbol, isEligibleDeltaTestnetPerpetualProduct, isValidDeltaTestnetPerpetualProduct, isMarketTickFresh, replaceVerifiedDeltaTestnetFutureProducts, canStartWorkerInExecutionProfile, normalizeDeltaTestnetProductSymbol } from './execution/execution-route-policy.mjs';
 import { canExecuteDeltaTestnetOrders, checkDeltaTestnetPrivateApi, isPrivateApiConnectivityError } from './execution/testnet-private-api-health.mjs';
 import { normalizeStrategyPositionKey } from '../shared/strategy-position-limits.js';
 import { loadStrategyPositionCapSnapshot } from './strategy-position-cap-snapshot.mjs';
@@ -1255,7 +1255,7 @@ export class DeltaEngine {
     if (executionMode === 'testnet') {
       try {
         const testnetRows = await this.adapter.executionProducts();
-        executionProducts = (Array.isArray(testnetRows) ? testnetRows : []).filter(isEligibleDeltaTestnetPerpetualProduct);
+        executionProducts = (Array.isArray(testnetRows) ? testnetRows : []).filter(isValidDeltaTestnetPerpetualProduct);
         replaceVerifiedDeltaTestnetFutureProducts(executionProducts);
       } catch (error) {
         replaceVerifiedDeltaTestnetFutureProducts([]);
