@@ -1,5 +1,5 @@
 const safeText = value => String(value ?? '')
-  .replace(/(api[-_ ]?key|api[-_ ]?secret|signature|authorization|password|token)\s*[:=]\s*["']?[^,\s"'&]+/gi, '$1=[REDACTED]')
+  .replace(/(api[-_ ]?key|api[-_ ]?secret|signature|authorization|password|token)\s*[:=]\s*(?:Bearer\s+)?["']?[^,\s"'&]+/gi, '$1=[REDACTED]')
   .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
   .replace(/[\r\n\t]+/g, ' ')
   .slice(0, 240);
