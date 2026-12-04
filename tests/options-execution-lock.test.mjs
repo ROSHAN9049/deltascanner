@@ -65,6 +65,27 @@ const demoEnv = {
   ALLOW_MANUAL_OVERRIDE_FOR_TEST: 'true'
 };
 
+test('explicit Testnet profile defaults Options to Demo and reuses Testnet credentials safely', () => {
+  const env = {
+    DELTA_EXECUTION_MODE: 'testnet',
+    DELTA_ENVIRONMENT: 'TESTNET',
+    DELTA_TESTNET_API_KEY: 'testnet-key',
+    DELTA_TESTNET_API_SECRET: 'testnet-secret',
+    DELTA_TESTNET_REST_BASE: 'https://cdn-ind.testnet.deltaex.org',
+    OPTIONS_EXECUTION_ALLOWED: 'true',
+    OPTIONS_EXIT_MONITOR_ENABLED: 'true'
+  };
+  assert.equal(getOptionsExecutionMode(env), 'demo');
+  const gate = getOptionsExecutionGate(env);
+  assert.equal(gate.allowed, true);
+  assert.equal(gate.credentialsConfigured, true);
+  assert.equal(gate.flagEnabled, true);
+  assert.equal(gate.exitMonitorEnabled, true);
+  assert.equal(getOptionsExecutionGate({ ...env, OPTIONS_EXECUTION_MODE: 'disabled' }).allowed, false);
+  assert.equal(getOptionsExecutionGate({ ...env, OPTIONS_EXECUTION_ALLOWED: 'false' }).allowed, false);
+  assert.equal(getOptionsExecutionGate({ ...env, OPTIONS_EXIT_MONITOR_ENABLED: 'false' }).allowed, false);
+});
+
 test('Options Demo mode requires the isolated Delta India Testnet profile, credentials and exit monitor', () => {
   assert.equal(getOptionsExecutionMode({}), 'disabled');
   assert.equal(getOptionsExecutionMode({ OPTIONS_EXECUTION_MODE: 'testnet' }), 'demo');
