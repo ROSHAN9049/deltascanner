@@ -420,7 +420,7 @@ export function createDeltaOptionsExecution({
 
   function signQuoteToken(payload) {
     const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-    const secret = clean(env.DELTA_DEMO_API_SECRET);
+    const secret = clean(env.DELTA_DEMO_API_SECRET || env.DELTA_TESTNET_API_SECRET);
     if (!secret) throw new Error('Delta Demo Options signing secret is unavailable');
     const signature = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
     return encoded + '.' + signature;
