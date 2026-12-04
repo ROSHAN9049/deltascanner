@@ -14,14 +14,10 @@ export const OPTIONS_DATABASE_EXECUTION_LOCK_REASON =
   'Options execution is disabled in public.dd_settings.options_execution_enabled.';
 
 export function getOptionsExecutionMode(env = process.env) {
-  const raw = String(env?.OPTIONS_EXECUTION_MODE ?? '').trim().toLowerCase();
-  const explicitTestnet = String(env?.DELTA_EXECUTION_MODE ?? '').trim().toLowerCase() === 'testnet' &&
-    String(env?.DELTA_ENVIRONMENT ?? '').trim().toUpperCase() === 'TESTNET';
-  // An explicit Testnet worker profile is the Demo profile. An explicit
-  // OPTIONS_EXECUTION_MODE=disabled still wins and keeps Options locked.
-  if (!raw && explicitTestnet) return 'demo';
-  if (raw === 'testnet') return 'demo';
-  const value = raw || 'disabled';
+  const value = String(env?.OPTIONS_EXECUTION_MODE ?? 'disabled').trim().toLowerCase();
+  // Delta India Testnet may use Demo as its execution alias, but the Options
+  // strategy must still be explicitly opted into Demo mode.
+  if (value === 'testnet') return 'demo';
   return ['disabled', 'demo', 'live'].includes(value) ? value : 'disabled';
 }
 
@@ -52,15 +48,13 @@ export function getOptionsExecutionGate(env = process.env) {
   const optionsMode = getOptionsExecutionMode(env);
   const deltaMode = String(env?.DELTA_EXECUTION_MODE ?? '').trim().toLowerCase();
   const environment = String(env?.DELTA_ENVIRONMENT ?? '').trim().toUpperCase();
-  const explicitTestnet = deltaMode === 'testnet' && environment === 'TESTNET';
   const flag = String(env?.OPTIONS_EXECUTION_ALLOWED ?? '').trim().toLowerCase();
-  const flagEnabled = flag === 'true' || (flag === '' && explicitTestnet);
+  const flagEnabled = flag === 'true';
   const credentials = getOptionsDemoCredentialsGate(env);
   const base = String(env?.DELTA_TESTNET_REST_BASE ?? DELTA_INDIA_TESTNET_REST_BASE)
     .trim();
   const restBaseMatched = base === DELTA_INDIA_TESTNET_REST_BASE;
-  const exitMonitorFlag = String(env?.OPTIONS_EXIT_MONITOR_ENABLED ?? '').trim().toLowerCase();
-  const exitMonitorEnabled = exitMonitorFlag === 'true' || (exitMonitorFlag === '' && explicitTestnet);
+  const exitMonitorEnabled = String(env?.OPTIONS_EXIT_MONITOR_ENABLED ?? '').trim().toLowerCase() === 'true';
   const allowed = optionsMode === 'demo' &&
     deltaMode === 'testnet' &&
     environment === 'TESTNET' &&
