@@ -40,7 +40,7 @@ import { projectCanonicalDeltaBrackets } from './execution/delta-position-projec
 import { resolveBracketChildOrderIds } from './execution/bracket-child-order-ids.mjs';
 import { manageDeltaTestnetMultiGrid } from './execution/delta-multi-grid-engine.mjs';
 import { calculateAutoGridRange, calculateAtrGridRange, hasGridAutoRangeExposure, isAutoGridRangeRefreshDue, isGridAtrSnapshotRefreshRequired, selectLatestCompletedDailyCandle, utcDayKey } from '../shared/grid-auto-range.js';
-import { assertDirectDeltaExecutionMode, getExecutionRouteBlockReason, DELTA_TESTNET_FUTURES_ALLOWLIST, isAllowedDeltaTestnetFutureSymbol, isEligibleDeltaTestnetPerpetualProduct, isMarketTickFresh, canStartWorkerInExecutionProfile } from './execution/execution-route-policy.mjs';
+import { assertDirectDeltaExecutionMode, getExecutionRouteBlockReason, DELTA_TESTNET_FUTURES_ALLOWLIST, isAllowedDeltaTestnetFutureSymbol, isEligibleDeltaTestnetPerpetualProduct, isMarketTickFresh, canStartWorkerInExecutionProfile, normalizeDeltaTestnetProductSymbol } from './execution/execution-route-policy.mjs';
 import { canExecuteDeltaTestnetOrders, checkDeltaTestnetPrivateApi, isPrivateApiConnectivityError } from './execution/testnet-private-api-health.mjs';
 import { normalizeStrategyPositionKey } from '../shared/strategy-position-limits.js';
 import { loadStrategyPositionCapSnapshot } from './strategy-position-cap-snapshot.mjs';
@@ -1270,7 +1270,7 @@ export class DeltaEngine {
     // execution catalogue to the live public-market universe; otherwise a
     // valid Testnet product can be silently marked unavailable.
     const testnetBySymbol = new Map(executionProducts.map(product => [
-      String(product?.symbol || product?.product_symbol || '').trim().toUpperCase(),
+      normalizeDeltaTestnetProductSymbol(product),
       product
     ]).filter(([symbol]) => Boolean(symbol)));
     const catalogueMissingSymbols = executionMode === 'testnet'
