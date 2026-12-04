@@ -5763,8 +5763,32 @@ export class DeltaEngine {
     try {
       // The lease is acquired once per worker process and renewed by the
       // manager timer; scanOnce must never acquire or release it.
-      await this.acquireLease();
-      if (!this.running) return;
+      // A competing worker may still own the database lease during a rolling
+      // restart. Keep this process alive and retry with bounded backoff; never
+      // steal or clear another worker's lease. No scan starts until ownership
+      // is positively confirmed by acquire_dd_lease.
+      while (this.running && !this.leaseManager.isHeld) {
+        try {
+          await this.acquireLease();
+          this.consecutiveLeaseFailures = 0;
+        } catch (error) {
+          if (!String(error?.message || error).includes('Trading lease is held by another worker')) throw error;
+          this.consecutiveLeaseFailures += 1;
+          const now = Date.now();
+          if (now - this.lastLeaseContentionLogAt >= 60_000) {
+            this.lastLeaseContentionLogAt = now;
+            await this.log('WARN', 'Worker startup waiting for trading lease owner to release it', {
+              workerId: CONFIG.workerId,
+              consecutiveLeaseFailures: this.consecutiveLeaseFailures,
+              retryInMs: Math.min(30_000, 2_000 * (2 ** Math.min(this.consecutiveLeaseFailures - 1, 4))),
+              reason: 'Lease is owned by another worker; no scan or entry attempt is permitted'
+            }).catch(() => {});
+          }
+          const retryInMs = Math.min(30_000, 2_000 * (2 ** Math.min(this.consecutiveLeaseFailures - 1, 4)));
+          await sleep(retryInMs);
+        }
+      }
+      if (!this.running || !this.leaseManager.isHeld) return;
       this.startMemoryMonitor();
       this.startMaintenanceTasks();
       this.connectWs();
