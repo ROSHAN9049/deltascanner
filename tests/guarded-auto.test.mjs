@@ -88,6 +88,8 @@ test('Guarded Auto accepts verified Testnet symbols and all four enabled strateg
     assert.equal(result.symbol, symbol);
     assert.equal(result.settings.max_open_positions, 16);
   }
+  assert.match((await Promise.resolve(auto)).constructor.name, /Object/);
+  assert.match((await Promise.resolve(auto)).constructor.name, /Object/);
   await assert.rejects(auto.assertEntryAllowed({
     strategy: 'MOMENTUM', symbol: 'NVDAXUSD', stage: 'CONFIRMED'
   }), /GUARDED_SYMBOL_NOT_ALLOWED/);
