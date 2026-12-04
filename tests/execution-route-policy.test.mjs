@@ -11,7 +11,8 @@ import {
   resolveDirectDeltaExecutionEnabled,
   DEFAULT_DELTA_TESTNET_GRID_SYMBOL_POOL,
   resolveDeltaTestnetGridSymbolPool,
-  parseGridMaxConcurrentSymbols
+  parseGridMaxConcurrentSymbols,
+  normalizeDeltaTestnetProductSymbol
 } from '../worker/execution/execution-route-policy.mjs';
 
 test('direct order routing requires both the explicit TESTNET environment and testnet execution mode', () => {
@@ -126,4 +127,11 @@ test('Grid concurrent symbol cap defaults to two and is bounded by pool size', (
   assert.equal(parseGridMaxConcurrentSymbols('6', 4), 4);
   assert.throws(() => parseGridMaxConcurrentSymbols('0', 6), /integer from 1 to 6/);
   assert.throws(() => parseGridMaxConcurrentSymbols('2.5', 6), /integer from 1 to 6/);
+});
+
+
+test('Testnet product join normalizes both Delta symbol field variants', () => {
+  assert.equal(normalizeDeltaTestnetProductSymbol({ symbol: 'btcusd' }), 'BTCUSD');
+  assert.equal(normalizeDeltaTestnetProductSymbol({ product_symbol: 'ethusd' }), 'ETHUSD');
+  assert.equal(normalizeDeltaTestnetProductSymbol({}), '');
 });
