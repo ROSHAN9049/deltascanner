@@ -256,13 +256,13 @@ export function createDeltaExecutor({
     // merely because new entries have been locked.
     const deltaMode = stringOrEmpty(env.DELTA_EXECUTION_MODE || 'disabled').toLowerCase();
     const environment = stringOrEmpty(env.DELTA_ENVIRONMENT).toUpperCase();
-    const apiKey = stringOrEmpty(env.DELTA_DEMO_API_KEY);
-    const apiSecret = stringOrEmpty(env.DELTA_DEMO_API_SECRET);
+    const apiKey = stringOrEmpty(env.DELTA_DEMO_API_KEY || env.DELTA_TESTNET_API_KEY);
+    const apiSecret = stringOrEmpty(env.DELTA_DEMO_API_SECRET || env.DELTA_TESTNET_API_SECRET);
     const configuredBase = stringOrEmpty(env.DELTA_TESTNET_REST_BASE || DELTA_INDIA_TESTNET_REST_BASE).replace(/\/+$/, '');
     if (deltaMode !== 'testnet' || environment !== 'TESTNET' ||
         !apiKey || !apiSecret || configuredBase !== DELTA_INDIA_TESTNET_REST_BASE ||
         DELTA_TESTNET_REST_BASE !== DELTA_INDIA_TESTNET_REST_BASE) {
-      throw new Error('Delta Demo Options API access requires Testnet profile, dedicated Demo credentials and the exact India Testnet endpoint');
+      throw new Error('Delta Demo Options API access requires Testnet profile, Demo credentials and the exact India Testnet endpoint');
     }
     const verb = String(method || '').trim().toUpperCase();
     const route = String(path || '');
@@ -271,34 +271,47 @@ export function createDeltaExecutor({
     }
     const query = encodeQuery(params);
     const payload = body === null || body === undefined ? '' : JSON.stringify(body);
-    const timestamp = String(Math.floor(now() / 1000));
-    const signature = deltaHmacSha256(apiSecret, verb + timestamp + route + query + payload);
-    const headers = {
-      Accept: 'application/json',
-      'User-Agent': 'DealDost-Delta-India-Demo-Options/1.0',
-      'api-key': apiKey,
-      signature,
-      timestamp
-    };
-    if (body !== null && body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetchImpl(DELTA_INDIA_TESTNET_REST_BASE + route + query, {
-      method: verb,
-      headers,
-      body: body === null || body === undefined ? undefined : payload
-    });
-    const rawText = await response.text();
-    let data = null;
-    try { data = rawText ? JSON.parse(rawText) : null; } catch {}
-    if (!response.ok || data?.success === false) {
-      const code = stringOrEmpty(data?.error?.code || data?.error?.name);
-      const reason = stringOrEmpty(data?.error?.message || data?.error?.code || data?.message);
-      const error = new Error('Delta India Demo ' + verb + ' ' + route + ' failed (' +
-        response.status + '): ' + (code || reason || 'request_failed'));
-      error.status = response.status;
-      error.code = code || 'delta_demo_options_request_failed';
-      throw error;
+    let expiredSignatureRetryUsed = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const timestamp = String(Math.floor((now() + serverClockOffsetMs) / 1000));
+      const signature = deltaHmacSha256(apiSecret, verb + timestamp + route + query + payload);
+      const headers = {
+        Accept: 'application/json',
+        'User-Agent': 'DealDost-Delta-India-Demo-Options/1.0',
+        'api-key': apiKey,
+        signature,
+        timestamp
+      };
+      if (body !== null && body !== undefined) headers['Content-Type'] = 'application/json';
+      const response = await fetchImpl(DELTA_INDIA_TESTNET_REST_BASE + route + query, {
+        method: verb,
+        headers,
+        body: body === null || body === undefined ? undefined : payload
+      });
+      const serverDate = response.headers?.get?.('date') || null;
+      const parsedServerDate = serverDate ? Date.parse(serverDate) : NaN;
+      if (Number.isFinite(parsedServerDate)) serverClockOffsetMs = parsedServerDate - now();
+      const rawText = await response.text();
+      let data = null;
+      try { data = rawText ? JSON.parse(rawText) : null; } catch {}
+      if (!response.ok || data?.success === false) {
+        const code = stringOrEmpty(data?.error?.code || data?.error?.name);
+        const reason = stringOrEmpty(data?.error?.message || data?.error?.code || data?.message);
+        if (code.toLowerCase() === 'expired_signature' &&
+            Number.isFinite(parsedServerDate) && !expiredSignatureRetryUsed && attempt === 0) {
+          expiredSignatureRetryUsed = true;
+          continue;
+        }
+        const error = new Error('Delta India Demo ' + verb + ' ' + route + ' failed (' +
+          response.status + '): ' + (code || reason || 'request_failed'));
+        error.status = response.status;
+        error.code = code || 'delta_demo_options_request_failed';
+        error.details = data?.error || data;
+        throw error;
+      }
+      return data || { success: true, result: null };
     }
-    return data || { success: true, result: null };
+    throw new Error('Delta Demo Options request exhausted its one-time server-clock signature retry');
   }
 
   async function requestLiveOptions(method, path, params = {}) {
