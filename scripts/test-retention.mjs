@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { DeltaEngine } from '../worker/engine.mjs';
-
 const MB = 1024 * 1024;
 const originalDatabaseUrl = process.env.DATABASE_URL;
 const hadDatabaseUrl = Object.prototype.hasOwnProperty.call(process.env, 'DATABASE_URL');
 const originalSupabaseDbUrl = process.env.SUPABASE_DB_URL;
 const hadSupabaseDbUrl = Object.prototype.hasOwnProperty.call(process.env, 'SUPABASE_DB_URL');
+const originalRetentionEnabled = process.env.RETENTION_ENABLED;
+const hadRetentionEnabled = Object.prototype.hasOwnProperty.call(process.env, 'RETENTION_ENABLED');
 process.env.DATABASE_URL = 'postgres://retention-test:secret@127.0.0.1/test';
-
+// The engine snapshots RETENTION_ENABLED at module load; isolate this test from VM .env settings.
+process.env.RETENTION_ENABLED = 'true';
+const { DeltaEngine } = await import('../worker/engine.mjs');
 const engineSource = await readFile(new URL('../worker/engine.mjs', import.meta.url), 'utf8');
 
 async function run(name, callback) {
@@ -286,4 +288,6 @@ try {
   else delete process.env.DATABASE_URL;
   if (hadSupabaseDbUrl) process.env.SUPABASE_DB_URL = originalSupabaseDbUrl;
   else delete process.env.SUPABASE_DB_URL;
+  if (hadRetentionEnabled) process.env.RETENTION_ENABLED = originalRetentionEnabled;
+  else delete process.env.RETENTION_ENABLED;
 }
