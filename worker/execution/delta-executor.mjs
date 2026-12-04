@@ -1278,6 +1278,10 @@ export function createDeltaExecutor({
 
       return order;
     } catch (error) {
+      // The POST request was invoked. A timeout/network failure is ambiguous,
+      // so keep its reservation and expose that fact to the engine diagnostics.
+      error.orderRoutingAttempted = true;
+      error.failureStage = 'DELTA_ORDER_SUBMIT';
       const status = Number(error?.status);
       const knownRejected = Number.isInteger(status) &&
         status >= 400 && status < 500 && status !== 408 && status !== 429;
@@ -1289,13 +1293,18 @@ export function createDeltaExecutor({
           {
             state: knownRejected ? 'FAILED' : 'UNKNOWN',
             updated_at: new Date(now()).toISOString(),
+            failure_reason: String(error?.code || 'delta_testnet_request_failed').slice(0, 120),
+            failure_detail: String(error?.message || error).replace(/[\\r\\n\\t]+/g, ' ').slice(0, 240),
             raw: {
               ...reservation.raw,
               reservation: !knownRejected,
               accepted: false,
               outcome: knownRejected ? 'rejected' : 'unknown',
-              error_code: String(error?.code || 'delta_testnet_request_failed'),
-              http_status: Number.isInteger(status) ? status : null
+              error_code: String(error?.code || 'delta_testnet_request_failed').slice(0, 120),
+              error_message: String(error?.message || error).replace(/[\\r\\n\\t]+/g, ' ').slice(0, 240),
+              http_status: Number.isInteger(status) ? status : null,
+              failure_stage: 'DELTA_ORDER_SUBMIT',
+              order_routing_attempted: true
             }
           }
         ).catch(() => {});
