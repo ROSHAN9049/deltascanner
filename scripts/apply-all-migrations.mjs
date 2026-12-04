@@ -43,7 +43,8 @@ const MIGRATIONS = [
   'db/migrations/20261201000100_two_day_history_retention.sql',
   'db/migrations/20261202000100_sniper_scalping_daily_risk.sql',
   'db/migrations/20261203000100_testnet_multi_strategy_guarded_auto.sql',
-  'db/migrations/20261204000100_restrict_internal_rpc_execution.sql'
+  'db/migrations/20261204000100_restrict_internal_rpc_execution.sql',
+  'db/migrations/20261204000200_pin_internal_function_search_paths.sql'
 ];
 
 // These are the four "already exists" SQLSTATEs explicitly approved for skipping.
