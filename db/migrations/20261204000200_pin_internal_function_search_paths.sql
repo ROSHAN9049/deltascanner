@@ -20,13 +20,15 @@ BEGIN
   SELECT count(*) INTO v_unpinned
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE (n.nspname = 'public' AND p.proname IN (
-      'acquire_dd_lease',
-      'release_dd_lease',
-      'sync_dd_daily_pnl_from_trade',
-      'refresh_dd_daily_pnl_for_date'
-    ))
-    OR (n.nspname = 'private' AND p.proname = 'retention_target_allowed')
+  WHERE (
+      (n.nspname = 'public' AND p.proname IN (
+        'acquire_dd_lease',
+        'release_dd_lease',
+        'sync_dd_daily_pnl_from_trade',
+        'refresh_dd_daily_pnl_for_date'
+      ))
+      OR (n.nspname = 'private' AND p.proname = 'retention_target_allowed')
+    )
     AND NOT EXISTS (
       SELECT 1 FROM unnest(coalesce(p.proconfig, ARRAY[]::text[])) cfg
       WHERE cfg = 'search_path=pg_catalog'
