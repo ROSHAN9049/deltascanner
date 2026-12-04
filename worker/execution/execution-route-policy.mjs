@@ -149,7 +149,7 @@ export function isEligibleDeltaTestnetPerpetualProduct(product) {
   const id = Number(product?.id ?? product?.product_id);
   const onlyReduceOnly = product?.only_reduce_only_orders_allowed ??
     product?.product_specs?.only_reduce_only_orders_allowed;
-  return isAllowedDeltaTestnetFutureSymbol(symbol) &&
+  return Boolean(symbol) &&
     Number.isSafeInteger(id) && id > 0 &&
     String(product?.contract_type || '').toLowerCase() === 'perpetual_futures' &&
     String(product?.state || '').toLowerCase() === 'live' &&
