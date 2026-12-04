@@ -14,10 +14,14 @@ export const OPTIONS_DATABASE_EXECUTION_LOCK_REASON =
   'Options execution is disabled in public.dd_settings.options_execution_enabled.';
 
 export function getOptionsExecutionMode(env = process.env) {
-  const value = String(env?.OPTIONS_EXECUTION_MODE ?? 'disabled').trim().toLowerCase();
-  // Delta India Testnet is provisioned through Demo credentials and the
-  // dedicated Testnet REST host. Treat "testnet" as the Demo execution alias.
-  if (value === 'testnet') return 'demo';
+  const raw = String(env?.OPTIONS_EXECUTION_MODE ?? '').trim().toLowerCase();
+  const explicitTestnet = String(env?.DELTA_EXECUTION_MODE ?? '').trim().toLowerCase() === 'testnet' &&
+    String(env?.DELTA_ENVIRONMENT ?? '').trim().toUpperCase() === 'TESTNET';
+  // An explicit Testnet worker profile is the Demo profile. An explicit
+  // OPTIONS_EXECUTION_MODE=disabled still wins and keeps Options locked.
+  if (!raw && explicitTestnet) return 'demo';
+  if (raw === 'testnet') return 'demo';
+  const value = raw || 'disabled';
   return ['disabled', 'demo', 'live'].includes(value) ? value : 'disabled';
 }
 
@@ -26,8 +30,8 @@ export function isOptionsDemoExecution(env = process.env) {
 }
 
 export function getOptionsDemoCredentialsGate(env = process.env) {
-  const hasApiKey = Boolean(String(env?.DELTA_DEMO_API_KEY ?? '').trim());
-  const hasApiSecret = Boolean(String(env?.DELTA_DEMO_API_SECRET ?? '').trim());
+  const hasApiKey = Boolean(String(env?.DELTA_DEMO_API_KEY ?? env?.DELTA_TESTNET_API_KEY ?? '').trim());
+  const hasApiSecret = Boolean(String(env?.DELTA_DEMO_API_SECRET ?? env?.DELTA_TESTNET_API_SECRET ?? '').trim());
   return Object.freeze({
     allowed: hasApiKey && hasApiSecret,
     hasApiKey,
@@ -48,16 +52,23 @@ export function getOptionsExecutionGate(env = process.env) {
   const optionsMode = getOptionsExecutionMode(env);
   const deltaMode = String(env?.DELTA_EXECUTION_MODE ?? '').trim().toLowerCase();
   const environment = String(env?.DELTA_ENVIRONMENT ?? '').trim().toUpperCase();
+  const explicitTestnet = deltaMode === 'testnet' && environment === 'TESTNET';
   const flag = String(env?.OPTIONS_EXECUTION_ALLOWED ?? '').trim().toLowerCase();
+  const flagEnabled = flag === 'true' || (flag === '' && explicitTestnet);
   const credentials = getOptionsDemoCredentialsGate(env);
   const base = String(env?.DELTA_TESTNET_REST_BASE ?? DELTA_INDIA_TESTNET_REST_BASE)
     .trim();
   const restBaseMatched = base === DELTA_INDIA_TESTNET_REST_BASE;
-  const exitMonitorEnabled = String(env?.OPTIONS_EXIT_MONITOR_ENABLED ?? '').trim().toLowerCase() === 'true';
+  const exitMonitorFlag = String(env?.OPTIONS_EXIT_MONITOR_ENABLED ?? '').trim().toLowerCase();
+  // The worker's reconciliation loop invokes monitorOptionsExits() on every
+  // private reconciliation pass. Only an explicit false disables this
+  // built-in Testnet exit monitor by default.
+  const exitMonitorEnabled = exitMonitorFlag === 'true' ||
+    (exitMonitorFlag === '' && explicitTestnet);
   const allowed = optionsMode === 'demo' &&
     deltaMode === 'testnet' &&
     environment === 'TESTNET' &&
-    flag === 'true' &&
+    flagEnabled &&
     credentials.allowed &&
     restBaseMatched &&
     exitMonitorEnabled;
@@ -66,7 +77,7 @@ export function getOptionsExecutionGate(env = process.env) {
   else if (optionsMode !== 'demo') reason = OPTIONS_EXECUTION_LOCK_REASON;
   else if (deltaMode !== 'testnet' || environment !== 'TESTNET') reason = 'Options Demo mode requires DELTA_EXECUTION_MODE=testnet and DELTA_ENVIRONMENT=TESTNET';
   else if (!restBaseMatched) reason = 'Options Demo mode is pinned to the Delta India Testnet REST endpoint';
-  else if (flag !== 'true') reason = 'OPTIONS_EXECUTION_ALLOWED=true is required for Demo Options execution';
+  else if (!flagEnabled) reason = 'OPTIONS_EXECUTION_ALLOWED=true is required for Demo Options execution';
   else if (!credentials.allowed) reason = credentials.reason;
   else if (!exitMonitorEnabled) reason = 'OPTIONS_EXIT_MONITOR_ENABLED=true is mandatory for Demo Options entries';
   return Object.freeze({
@@ -74,7 +85,7 @@ export function getOptionsExecutionGate(env = process.env) {
     mode: optionsMode,
     deltaMode,
     environment,
-    flagEnabled: flag === 'true',
+    flagEnabled,
     credentialsConfigured: credentials.allowed,
     demoApiKeyConfigured: credentials.hasApiKey,
     demoApiSecretConfigured: credentials.hasApiSecret,
