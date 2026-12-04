@@ -72,7 +72,8 @@ const gridMaxConcurrentSymbols = parseGridMaxConcurrentSymbols(
   process.env.GRID_MAX_CONCURRENT_SYMBOLS,
   gridSymbols.length
 );
-const gridExecutionRequested = String(process.env.GRID_EXECUTION_ALLOWED || '').trim().toLowerCase() === 'true';
+const gridExecutionFlag = String(process.env.GRID_EXECUTION_ALLOWED || '').trim().toLowerCase();
+const gridExecutionRequested = gridExecutionFlag === 'true';
 const gridTrailingEnabled = String(process.env.GRID_TRAILING_ENABLED || '').trim().toLowerCase() === 'true';
 const gridAutoRangeEnabled = String(process.env.GRID_AUTO_RANGE_ENABLED || '').trim().toLowerCase() === 'true';
 const gridAtrMultiplier = Number.isFinite(Number(process.env.GRID_ATR_MULTIPLIER)) && Number(process.env.GRID_ATR_MULTIPLIER) > 0
