@@ -30,8 +30,8 @@ export function isOptionsDemoExecution(env = process.env) {
 }
 
 export function getOptionsDemoCredentialsGate(env = process.env) {
-  const hasApiKey = Boolean(String(env?.DELTA_DEMO_API_KEY ?? env?.DELTA_TESTNET_API_KEY ?? '').trim());
-  const hasApiSecret = Boolean(String(env?.DELTA_DEMO_API_SECRET ?? env?.DELTA_TESTNET_API_SECRET ?? '').trim());
+  const hasApiKey = Boolean(String(env?.DELTA_DEMO_API_KEY || env?.DELTA_TESTNET_API_KEY ?? '').trim());
+  const hasApiSecret = Boolean(String(env?.DELTA_DEMO_API_SECRET || env?.DELTA_TESTNET_API_SECRET ?? '').trim());
   return Object.freeze({
     allowed: hasApiKey && hasApiSecret,
     hasApiKey,
