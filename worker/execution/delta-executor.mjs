@@ -7,6 +7,7 @@ import { isAllowedDeltaTestnetFutureSymbol, isAllowedGuardedAutoFutureSymbol, is
 import { createDeltaOptionsExecution } from './delta-options-execution.mjs';
 import { assertExactMinimumQuantity, assertKnownMargin, verifyAttachedBracketOrEmergencyClose, buildGuardedEntryBracketFields, resolveExchangeMinimumOrderSize } from './guarded-auto.mjs';
 import { DELTA_INDIA_TESTNET_REST_BASE } from '../options-execution-lock.mjs';
+import { buildExecutionFailureDiagnostics } from './execution-error-diagnostics.mjs';
 
 export const DELTA_TESTNET_REST_BASE = 'https://cdn-ind.testnet.deltaex.org';
 export const DELTA_TESTNET_PRIVATE_WS_URL = 'wss://socket-ind.testnet.deltaex.org';
@@ -1280,8 +1281,11 @@ export function createDeltaExecutor({
     } catch (error) {
       // The POST request was invoked. A timeout/network failure is ambiguous,
       // so keep its reservation and expose that fact to the engine diagnostics.
-      error.orderRoutingAttempted = true;
-      error.failureStage = 'DELTA_ORDER_SUBMIT';
+      try {
+        error.orderRoutingAttempted = true;
+        error.failureStage = 'DELTA_ORDER_SUBMIT';
+      } catch {}
+      const failureDiagnostics = buildExecutionFailureDiagnostics(error);
       const status = Number(error?.status);
       const knownRejected = Number.isInteger(status) &&
         status >= 400 && status < 500 && status !== 408 && status !== 429;
@@ -1293,16 +1297,16 @@ export function createDeltaExecutor({
           {
             state: knownRejected ? 'FAILED' : 'UNKNOWN',
             updated_at: new Date(now()).toISOString(),
-            failure_reason: String(error?.code || 'delta_testnet_request_failed').slice(0, 120),
-            failure_detail: String(error?.message || error).replace(/[\\r\\n\\t]+/g, ' ').slice(0, 240),
+            failure_reason: failureDiagnostics.errorCode,
+            failure_detail: failureDiagnostics.reason,
             raw: {
               ...reservation.raw,
               reservation: !knownRejected,
               accepted: false,
               outcome: knownRejected ? 'rejected' : 'unknown',
-              error_code: String(error?.code || 'delta_testnet_request_failed').slice(0, 120),
-              error_message: String(error?.message || error).replace(/[\\r\\n\\t]+/g, ' ').slice(0, 240),
-              http_status: Number.isInteger(status) ? status : null,
+              error_code: failureDiagnostics.errorCode,
+              error_message: failureDiagnostics.reason,
+              http_status: failureDiagnostics.httpStatus,
               failure_stage: 'DELTA_ORDER_SUBMIT',
               order_routing_attempted: true
             }
@@ -1317,7 +1321,12 @@ export function createDeltaExecutor({
           ...requestDetails,
           httpStatus: Number.isInteger(status) ? status : null,
           errorCode: String(error?.code || 'delta_testnet_request_failed'),
-          reason: String(error?.message || error),
+          reason: failureDiagnostics.reason,
+          errorCode: failureDiagnostics.errorCode,
+          httpStatus: failureDiagnostics.httpStatus,
+          failureStage: failureDiagnostics.failureStage,
+          orderRoutingAttempted: failureDiagnostics.orderRoutingAttempted,
+          deltaError: failureDiagnostics.deltaError,
           reservationState: knownRejected ? 'FAILED' : 'UNKNOWN',
           doNotBlindlyRetry: !knownRejected
         }
