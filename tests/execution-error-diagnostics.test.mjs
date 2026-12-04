@@ -31,5 +31,5 @@ test('execution failure diagnostics redact credential-like values and preserve p
   assert.equal(result.failureStage, 'ENTRY_PREFLIGHT_OR_ORDER_SUBMIT');
   assert.equal(result.orderRoutingAttempted, false);
   assert.doesNotMatch(result.reason, /top-secret/);
-  assert.deepEqual(result.deltaError, { message: 'authorization=Bearer [REDACTED]' });
+  assert.deepEqual(result.deltaError, { message: 'authorization=[REDACTED]' });
 });
