@@ -82,6 +82,10 @@ export function normalizeDeltaSymbol(symbol) {
   return String(symbol ?? '').trim().toUpperCase();
 }
 
+export function normalizeDeltaTestnetProductSymbol(product) {
+  return normalizeDeltaSymbol(product?.symbol || product?.product_symbol);
+}
+
 export function isDirectDeltaExecutionMode(mode) {
   return String(mode ?? '').trim().toLowerCase() === DIRECT_DELTA_EXECUTION_MODE;
 }
