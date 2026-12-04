@@ -236,6 +236,20 @@ test('engine pauses scans while lease ownership is uncertain and exits only afte
   assert.ok(source.includes('no scan or entry attempt is permitted'));
 });
 
+test('startup waits and retries on lease contention without scanning or stealing ownership', async () => {
+  const source = await readFile(new URL('../worker/engine.mjs', import.meta.url), 'utf8');
+  const runStart = source.indexOf('  async run() {');
+  const loopStart = source.indexOf('while (this.running && !this.leaseManager.isHeld)', runStart);
+  const acquire = source.indexOf('await this.acquireLease();', loopStart);
+  const sleepRetry = source.indexOf('await sleep(retryInMs);', loopStart);
+  const scanLoop = source.indexOf('while (this.running) {', sleepRetry);
+  assert.ok(runStart >= 0 && loopStart > runStart);
+  assert.ok(acquire > loopStart && sleepRetry > acquire && scanLoop > sleepRetry);
+  assert.match(source, /Worker startup waiting for trading lease owner to release it/);
+  assert.match(source, /no scan or entry attempt is permitted/);
+  assert.match(source, /if \(!this\.running \|\| !this\.leaseManager\.isHeld\) return;/);
+});
+
 test('health is lease-independent and schema ties renewal to lease plus worker ownership', async () => {
   const [engineSource, health, schema, migration] = await Promise.all([
     readFile(new URL('../worker/engine.mjs', import.meta.url), 'utf8'),
