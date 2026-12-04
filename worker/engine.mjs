@@ -5522,6 +5522,10 @@ export class DeltaEngine {
       this.lastAnalysis = Date.now();
     }
     const positions = riskPositions;
+    // Track symbols already submitted during this scan cycle so multiple strategy
+    // candidates cannot race into duplicate exposure on the same underlying.
+    // Keep this Set cycle-local; it must exist before the candidate loop below.
+    const testnetSymbolsRoutedThisCycle = new Set();
     if (settings.enabled && settings.auto_trade && !settings.emergency_stop) {
       const candidates = [];
       for (const item of this.lastSignals) {
