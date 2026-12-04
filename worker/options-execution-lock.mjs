@@ -30,8 +30,8 @@ export function isOptionsDemoExecution(env = process.env) {
 }
 
 export function getOptionsDemoCredentialsGate(env = process.env) {
-  const hasApiKey = Boolean(String(env?.DELTA_DEMO_API_KEY || env?.DELTA_TESTNET_API_KEY ?? '').trim());
-  const hasApiSecret = Boolean(String(env?.DELTA_DEMO_API_SECRET || env?.DELTA_TESTNET_API_SECRET ?? '').trim());
+  const hasApiKey = Boolean(String(env?.DELTA_DEMO_API_KEY ?? env?.DELTA_TESTNET_API_KEY ?? '').trim());
+  const hasApiSecret = Boolean(String(env?.DELTA_DEMO_API_SECRET ?? env?.DELTA_TESTNET_API_SECRET ?? '').trim());
   return Object.freeze({
     allowed: hasApiKey && hasApiSecret,
     hasApiKey,
@@ -54,13 +54,13 @@ export function getOptionsExecutionGate(env = process.env) {
   const environment = String(env?.DELTA_ENVIRONMENT ?? '').trim().toUpperCase();
   const explicitTestnet = deltaMode === 'testnet' && environment === 'TESTNET';
   const flag = String(env?.OPTIONS_EXECUTION_ALLOWED ?? '').trim().toLowerCase();
-  const flagEnabled = flag === 'true';
+  const flagEnabled = flag === 'true' || (flag === '' && explicitTestnet);
   const credentials = getOptionsDemoCredentialsGate(env);
   const base = String(env?.DELTA_TESTNET_REST_BASE ?? DELTA_INDIA_TESTNET_REST_BASE)
     .trim();
   const restBaseMatched = base === DELTA_INDIA_TESTNET_REST_BASE;
   const exitMonitorFlag = String(env?.OPTIONS_EXIT_MONITOR_ENABLED ?? '').trim().toLowerCase();
-  const exitMonitorEnabled = exitMonitorFlag === 'true';
+  const exitMonitorEnabled = exitMonitorFlag === 'true' || (exitMonitorFlag === '' && explicitTestnet);
   const allowed = optionsMode === 'demo' &&
     deltaMode === 'testnet' &&
     environment === 'TESTNET' &&
