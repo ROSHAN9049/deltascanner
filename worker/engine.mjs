@@ -34,6 +34,7 @@ import { clearIvRetryFailure, isIvGroupMetricsCacheFresh, isIvRetryReady, markIv
 import { selectBestOptionCandidates } from './options-candidate-selection.mjs';
 import { gateBTCRegime } from '../src/indicators/risk-gates.mjs';
 import { deltaExecutor } from './execution/delta-executor.mjs';
+import { buildExecutionFailureDiagnostics } from './execution/execution-error-diagnostics.mjs';
 import { createGuardedAuto } from './execution/guarded-auto.mjs';
 import { closeTrackedPosition, parseEnrolledPositionIds, resolveExitLifecycleBoundary, runAutomaticPositionExitCycle } from './execution/exit-lifecycle.mjs';
 import { projectCanonicalDeltaBrackets } from './execution/delta-position-projection.mjs';
@@ -4864,13 +4865,13 @@ export class DeltaEngine {
             }).catch(() => {});
           }
         }
+        const failureDiagnostics = buildExecutionFailureDiagnostics(error);
         await this.log(deterministicPreflightBlock ? 'WARN' : 'ERROR',
           'Delta Testnet entry rejected or failed closed', {
             symbol: signal.symbol, strategy, side: signal.side,
-            reason: String(error?.message || error),
+            ...failureDiagnostics,
             preflightRejected: deterministicPreflightBlock,
-            sameSignalCandleRetryBlocked: deterministicPreflightBlock,
-            orderRoutingAttempted: error?.orderRoutingAttempted === true
+            sameSignalCandleRetryBlocked: deterministicPreflightBlock
           });
         return false;
       }
