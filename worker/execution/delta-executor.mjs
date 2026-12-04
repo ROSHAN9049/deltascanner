@@ -258,7 +258,7 @@ export function createDeltaExecutor({
     const environment = stringOrEmpty(env.DELTA_ENVIRONMENT).toUpperCase();
     const apiKey = stringOrEmpty(env.DELTA_DEMO_API_KEY || env.DELTA_TESTNET_API_KEY);
     const apiSecret = stringOrEmpty(env.DELTA_DEMO_API_SECRET || env.DELTA_TESTNET_API_SECRET);
-    const configuredBase = stringOrEmpty(env.DELTA_TESTNET_REST_BASE || DELTA_INDIA_TESTNET_REST_BASE).replace(/\\/+$/, '');
+    const configuredBase = stringOrEmpty(env.DELTA_TESTNET_REST_BASE || DELTA_INDIA_TESTNET_REST_BASE).replace(/\/+$/, '');
     if (deltaMode !== 'testnet' || environment !== 'TESTNET' ||
         !apiKey || !apiSecret || configuredBase !== DELTA_INDIA_TESTNET_REST_BASE ||
         DELTA_TESTNET_REST_BASE !== DELTA_INDIA_TESTNET_REST_BASE) {
