@@ -119,7 +119,8 @@ export function resolveDirectDeltaExecutionEnabled(environment, mode) {
 }
 
 export function isAllowedDeltaTestnetFutureSymbol(symbol) {
-  const normalized = normalizeDeltaSymbol(symbol);\n  return allowedSymbols.has(normalized) || verifiedCatalogSymbols.has(normalized);
+  const normalized = normalizeDeltaSymbol(symbol);
+  return allowedSymbols.has(normalized) || verifiedCatalogSymbols.has(normalized);
 }
 
 /**
