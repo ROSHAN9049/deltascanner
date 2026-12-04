@@ -40,7 +40,7 @@ import { projectCanonicalDeltaBrackets } from './execution/delta-position-projec
 import { resolveBracketChildOrderIds } from './execution/bracket-child-order-ids.mjs';
 import { manageDeltaTestnetMultiGrid } from './execution/delta-multi-grid-engine.mjs';
 import { calculateAutoGridRange, calculateAtrGridRange, hasGridAutoRangeExposure, isAutoGridRangeRefreshDue, isGridAtrSnapshotRefreshRequired, selectLatestCompletedDailyCandle, utcDayKey } from '../shared/grid-auto-range.js';
-import { assertDirectDeltaExecutionMode, getExecutionRouteBlockReason, DELTA_TESTNET_FUTURES_ALLOWLIST, isAllowedDeltaTestnetFutureSymbol, isEligibleDeltaTestnetPerpetualProduct, isMarketTickFresh, canStartWorkerInExecutionProfile, normalizeDeltaTestnetProductSymbol } from './execution/execution-route-policy.mjs';
+import { assertDirectDeltaExecutionMode, getExecutionRouteBlockReason, DELTA_TESTNET_FUTURES_ALLOWLIST, isAllowedDeltaTestnetFutureSymbol, isEligibleDeltaTestnetPerpetualProduct, isMarketTickFresh, replaceVerifiedDeltaTestnetFutureProducts, canStartWorkerInExecutionProfile, normalizeDeltaTestnetProductSymbol } from './execution/execution-route-policy.mjs';
 import { canExecuteDeltaTestnetOrders, checkDeltaTestnetPrivateApi, isPrivateApiConnectivityError } from './execution/testnet-private-api-health.mjs';
 import { normalizeStrategyPositionKey } from '../shared/strategy-position-limits.js';
 import { loadStrategyPositionCapSnapshot } from './strategy-position-cap-snapshot.mjs';
@@ -1255,9 +1255,9 @@ export class DeltaEngine {
     if (executionMode === 'testnet') {
       try {
         const testnetRows = await this.adapter.executionProducts();
-        executionProducts = (Array.isArray(testnetRows) ? testnetRows : []).filter(isEligibleDeltaTestnetPerpetualProduct);
+        executionProducts = (Array.isArray(testnetRows) ? testnetRows : []).filter(isEligibleDeltaTestnetPerpetualProduct);\n        replaceVerifiedDeltaTestnetFutureProducts(executionProducts);
       } catch (error) {
-        executionCatalogError = String(error?.message || error).slice(0, 220);
+        replaceVerifiedDeltaTestnetFutureProducts([]);\n        executionCatalogError = String(error?.message || error).slice(0, 220);
         await this.log('WARN', 'Delta Testnet product catalogue unavailable; all new entries remain scan-only', {
           error: executionCatalogError,
           executionLocked: true
@@ -1329,7 +1329,7 @@ export class DeltaEngine {
       active: active.length,
       marketDataProducts: marketProducts.length,
       testnetExecutionProducts: testnetBySymbol.size,
-      testnetExecutionSymbols: [...testnetBySymbol.keys()].sort(),
+      testnetExecutionSymbols: [...testnetBySymbol.keys()].sort(),\n      testnetVerifiedDynamicSymbols: replaceVerifiedDeltaTestnetFutureProducts(executionProducts),
       testnetAllowlistExpected: DELTA_TESTNET_FUTURES_ALLOWLIST,
       testnetAllowlistAvailable: availableTestnetAllowlistSymbols,
       testnetAllowlistAvailableCount: availableTestnetAllowlistSymbols.length,
