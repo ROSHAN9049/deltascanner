@@ -1265,9 +1265,14 @@ export class DeltaEngine {
       }
     }
 
+    // Delta product payloads may expose the contract identifier as either
+    // `symbol` or `product_symbol`. Normalize both before joining the Testnet
+    // execution catalogue to the live public-market universe; otherwise a
+    // valid Testnet product can be silently marked unavailable.
     const testnetBySymbol = new Map(executionProducts.map(product => [
-      String(product.symbol).trim().toUpperCase(), product
-    ]));
+      String(product?.symbol || product?.product_symbol || '').trim().toUpperCase(),
+      product
+    ]).filter(([symbol]) => Boolean(symbol)));
     const catalogueMissingSymbols = executionMode === 'testnet'
       ? DELTA_TESTNET_FUTURES_ALLOWLIST.filter(symbol => !testnetBySymbol.has(symbol))
       : [...DELTA_TESTNET_FUTURES_ALLOWLIST];
