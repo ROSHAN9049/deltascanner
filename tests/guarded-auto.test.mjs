@@ -21,6 +21,7 @@ test('emergency stop preserves GRID strategy attribution instead of relabeling i
 
 function fixtures(overrides = {}) {
   const state = {
+    lastSettingsSelect: '',
     enabled: true, auto_trade: true, emergency_stop: false,
     guarded_auto_enabled: true, guarded_estop_active: false,
     momentum_enabled: true, scalping_enabled: true, grid_enabled: true, options_enabled: true,
@@ -31,8 +32,8 @@ function fixtures(overrides = {}) {
   Object.assign(state, overrides.settings || {});
   let activeReservation = null;
   const db = {
-    async select(table) {
-      if (table === 'dd_settings') return [state];
+    async select(table, query) {
+      if (table === 'dd_settings') { state.lastSettingsSelect = query; return [state]; }
       if (table === 'dd_guarded_auto_reservations') {
         return activeReservation ? [{ client_order_id: activeReservation }] : [];
       }
