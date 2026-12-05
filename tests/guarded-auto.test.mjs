@@ -23,7 +23,7 @@ function fixtures(overrides = {}) {
   const state = {
     lastSettingsSelect: '',
     enabled: true, auto_trade: true, emergency_stop: false,
-    guarded_auto_enabled: true, guarded_estop_active: false,
+    guarded_auto_enabled: true, guarded_estop_active: false, options_execution_enabled: true,
     momentum_enabled: true, scalping_enabled: true, grid_enabled: true, options_enabled: true,
     max_open_positions: 16, max_momentum_positions: 4, max_scalping_positions: 4,
     max_grid_positions: 4, max_options_positions: 4,
