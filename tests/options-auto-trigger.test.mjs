@@ -59,7 +59,7 @@ function harness({
     DELTA_ENVIRONMENT: 'TESTNET',
     OPTIONS_EXECUTION_ALLOWED: 'true',
     ENGINE_SECRET: 'worker-secret',
-    OPTIONS_AUTO_TRIGGER_API_URL: 'https://deltascanner-api-v2.hostless.app',
+    OPTIONS_AUTO_TRIGGER_API_URL: 'https://dd-scanner-api-01.hostless.app',
     ...envPatch
   };
   const database = {
@@ -148,7 +148,7 @@ test('preview-only poller requests the API preview with ENGINE_SECRET and never 
   assert.equal(result.status, 'CANDIDATE_READY');
   const requests = calls.filter(call => call.kind === 'fetch' && call.url.endsWith('/api/options/preview'));
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, 'https://deltascanner-api-v2.hostless.app/api/options/preview');
+  assert.equal(requests[0].url, 'https://dd-scanner-api-01.hostless.app/api/options/preview');
   assert.equal(requests[0].init.method, 'POST');
   assert.equal(requests[0].init.headers['x-engine-secret'], 'worker-secret');
   assert.deepEqual(JSON.parse(requests[0].init.body), {
@@ -488,7 +488,7 @@ test('Demo exact one-shot symbol filter still keeps the recurring poller alive',
   assert.equal(timers.length, 1);
   assert.equal(timers[0].delay, OPTIONS_AUTO_TRIGGER_INTERVAL_MS);
   assert.ok(logs.some(args => String(args[1]).includes('OPTIONS_POLLER_STARTED recurring=true interval=60s sha=unknown')));
-  assert.ok(calls.some(call => call.kind === 'fetch' && call.url === 'https://deltascanner-api-v2.hostless.app/api/options/diagnostics'));
+  assert.ok(calls.some(call => call.kind === 'fetch' && call.url === 'https://dd-scanner-api-01.hostless.app/api/options/diagnostics'));
   const apiDiagnosticCall = calls.find(call => call.kind === 'fetch' && call.url.endsWith('/api/options/diagnostics'));
   assert.equal(apiDiagnosticCall?.init?.method, 'POST');
   assert.equal(apiDiagnosticCall?.init?.headers?.['x-engine-secret'], 'worker-secret');
@@ -702,4 +702,15 @@ test('effective Demo auto-submit health is distinct from FULL_AUTO_EXECUTE', () 
   assert.equal(demoPreview.optionsDemoAutoExecuteEnabled, false);
   assert.equal(demoPreview.executionAutoEnabled, false);
   assert.equal(demoPreview.mode, 'PREVIEW_ONLY');
+});
+
+
+test('Options auto-trigger defaults to the current API App origin when no URL override is set', async () => {
+  const { worker, calls } = harness({ envPatch: { OPTIONS_AUTO_TRIGGER_API_URL: '' } });
+  const result = await worker.runOnce();
+  assert.equal(result.status, 'CANDIDATE_READY');
+  assert.ok(calls.some(call =>
+    call.kind === 'fetch' &&
+    call.url === 'https://dd-scanner-api-01.hostless.app/api/options/preview'
+  ));
 });
