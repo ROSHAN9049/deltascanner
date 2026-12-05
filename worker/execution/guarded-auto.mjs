@@ -99,7 +99,7 @@ export function createGuardedAuto({
   async function settings() {
     const rows = await database.select(
       'dd_settings',
-      'id=eq.1&select=id,enabled,auto_trade,emergency_stop,last_tick_at,guarded_auto_enabled,momentum_enabled,scalping_enabled,grid_enabled,options_enabled,guarded_estop_active'
+      'id=eq.1&select=id,enabled,auto_trade,emergency_stop,last_tick_at,guarded_auto_enabled,momentum_enabled,scalping_enabled,grid_enabled,options_enabled,options_execution_enabled,guarded_estop_active,max_open_positions,max_momentum_positions,max_scalping_positions,max_grid_positions,max_options_positions'
     );
     if (!Array.isArray(rows) || rows.length !== 1) throw new Error('Guarded Auto settings unavailable');
     return rows[0];
@@ -134,6 +134,14 @@ export function createGuardedAuto({
     if (normalizedStrategy === 'SCALPING' && row.scalping_enabled !== true) throw new Error('SCALPING_DISABLED');
     if (normalizedStrategy === 'GRID' && row.grid_enabled !== true) throw new Error('GRID_DISABLED');
     if (normalizedStrategy === 'OPTIONS' && row.options_enabled !== true) throw new Error('OPTIONS_DISABLED');
+    if (normalizedStrategy === 'OPTIONS' && row.options_execution_enabled !== true) throw new Error('OPTIONS_EXECUTION_DISABLED');
+    const strategyLimitKey = ({ MOMENTUM: 'max_momentum_positions', SCALPING: 'max_scalping_positions', GRID: 'max_grid_positions', OPTIONS: 'max_options_positions' })[normalizedStrategy];
+    const globalLimit = Number(row.max_open_positions);
+    const strategyLimit = Number(row[strategyLimitKey]);
+    if (!Number.isSafeInteger(globalLimit) || globalLimit < 1 || globalLimit > 100 ||
+        !Number.isSafeInteger(strategyLimit) || strategyLimit < 1 || strategyLimit > 20) {
+      throw new Error('GUARDED_POSITION_LIMITS_UNKNOWN_OR_INVALID');
+    }
     const tick = Date.parse(String(row.last_tick_at || ''));
     if (!Number.isFinite(tick) || now() - tick < -30000 || now() - tick > 180000) {
       throw new Error('GUARDED_MARKET_TICK_STALE_OR_UNKNOWN');
@@ -154,7 +162,9 @@ export function createGuardedAuto({
     if (result !== true) throw new Error('GUARDED_GLOBAL_POSITION_SLOT_UNAVAILABLE');
     await log('INFO', '[GuardedAuto] Global entry reservation acquired', {
       strategy: allowed.strategy, symbol: allowed.symbol, clientOrderId,
-      globalPositionCap: Number(allowed.settings.max_open_positions) || 1, stage: 'CONFIRMED'
+      globalPositionCap: Number(allowed.settings.max_open_positions),
+      strategyPositionCap: Number(allowed.settings[({ MOMENTUM: 'max_momentum_positions', SCALPING: 'max_scalping_positions', GRID: 'max_grid_positions', OPTIONS: 'max_options_positions' })[allowed.strategy]]),
+      stage: 'CONFIRMED'
     });
     return { strategy: allowed.strategy, symbol: allowed.symbol, clientOrderId };
   }
