@@ -5,7 +5,7 @@ import * as defaultDb from '../../server/db.js';
 import { indiaDateKey } from '../../src/date-utils.js';
 import { isAllowedDeltaTestnetFutureSymbol, isAllowedGuardedAutoFutureSymbol, isEligibleDeltaTestnetPerpetualProduct, isMarketTickFresh } from './execution-route-policy.mjs';
 import { createDeltaOptionsExecution } from './delta-options-execution.mjs';
-import { assertExactMinimumQuantity, assertKnownMargin, verifyAttachedBracketOrEmergencyClose, buildGuardedEntryBracketFields, resolveExchangeMinimumOrderSize } from './guarded-auto.mjs';
+import { assertExchangeOrderQuantity, resolveExchangeOrderSizeIncrement, assertKnownMargin, verifyAttachedBracketOrEmergencyClose, buildGuardedEntryBracketFields, resolveExchangeMinimumOrderSize } from './guarded-auto.mjs';
 import { DELTA_INDIA_TESTNET_REST_BASE } from '../options-execution-lock.mjs';
 import { buildExecutionFailureDiagnostics } from './execution-error-diagnostics.mjs';
 
@@ -1578,7 +1578,7 @@ export function createDeltaExecutor({
       if (guardedAuto) {
         if (!isAllowedGuardedAutoFutureSymbol(normalizedSymbol)) throw new Error('Guarded Auto rejects futures products outside XAUTUSD/PAXGUSD');
         const minimumQty = getMinimumOrderSize(product);
-        assertExactMinimumQuantity(quantity, minimumQty);
+        assertExchangeOrderQuantity(quantity, minimumQty, resolveExchangeOrderSizeIncrement(product));
       }
       const expectedProductId = numberOrNull(options?.expectedProductId);
       if (expectedProductId !== null && expectedProductId !== product.id) {
