@@ -133,14 +133,21 @@ export const rpc = (name, args) => call('rpc/' + name, { method: 'POST', headers
 // Atomic global slot reservation. The database function serializes competing
 // strategies and enforces the single ACTIVE row with a partial unique index.
 export async function reserveGuardedAutoEntry({ strategy, symbol, clientOrderId, metadata = {} } = {}) {
-  if (!['MOMENTUM', 'SCALPING'].includes(String(strategy || '').toUpperCase()) ||
-      !['XAUTUSD', 'PAXGUSD'].includes(String(symbol || '').toUpperCase()) ||
+  const normalizedStrategy = String(strategy || '').toUpperCase();
+  const normalizedSymbol = String(symbol || '').toUpperCase();
+  const futuresSymbols = new Set([
+    'BTCUSD', 'ETHUSD', 'SOLUSD', 'BNBUSD', 'XRPUSD', 'DOGEUSD',
+    'LINKUSD', 'LTCUSD', 'AVAXUSD', 'ADAUSD', 'XAUTUSD', 'PAXGUSD'
+  ]);
+  const validOptionContract = /^[CP]-(BTC|ETH|XAUT)-[0-9]+-[0-9]{6}$/.test(normalizedSymbol);
+  if (!['MOMENTUM', 'SCALPING', 'GRID', 'OPTIONS'].includes(normalizedStrategy) ||
+      !(normalizedStrategy === 'OPTIONS' ? validOptionContract : futuresSymbols.has(normalizedSymbol)) ||
       !String(clientOrderId || '').trim()) {
     throw new Error('Invalid Guarded Auto reservation request');
   }
   const result = await rpc('reserve_guarded_auto_entry', {
-    p_strategy: String(strategy).toUpperCase(),
-    p_symbol: String(symbol).toUpperCase(),
+    p_strategy: normalizedStrategy,
+    p_symbol: normalizedSymbol,
     p_client_order_id: String(clientOrderId),
     p_metadata: metadata && typeof metadata === 'object' ? metadata : {}
   });

@@ -23,35 +23,42 @@ function fixtures(overrides = {}) {
   const state = {
     lastSettingsSelect: '',
     enabled: true, auto_trade: true, emergency_stop: false,
-    guarded_auto_enabled: true, guarded_estop_active: false,
+    guarded_auto_enabled: true, guarded_estop_active: false, options_execution_enabled: true,
     momentum_enabled: true, scalping_enabled: true, grid_enabled: true, options_enabled: true,
     max_open_positions: 16, max_momentum_positions: 4, max_scalping_positions: 4,
     max_grid_positions: 4, max_options_positions: 4,
     last_tick_at: new Date(1_700_000_000_000).toISOString()
   };
   Object.assign(state, overrides.settings || {});
-  let activeReservation = null;
+  const activeReservations = [];
+  const logs = [];
   const db = {
     async select(table, query) {
       if (table === 'dd_settings') { state.lastSettingsSelect = query; return [state]; }
       if (table === 'dd_guarded_auto_reservations') {
-        return activeReservation ? [{ client_order_id: activeReservation }] : [];
+        return activeReservations.map(row => ({ client_order_id: row.clientOrderId }));
       }
       return [];
     },
     async update(_table, _query, patch) { Object.assign(state, patch); return [state]; },
-    async log() {},
-    async reserveGuardedAutoEntry({ clientOrderId }) {
-      if (activeReservation) return false;
-      activeReservation = clientOrderId;
+    async log(level, message, details) { logs.push({ level, message, details }); },
+    async reserveGuardedAutoEntry({ strategy, clientOrderId }) {
+      const strategyKey = String(strategy).toLowerCase();
+      const strategyCap = Number(state['max_' + strategyKey + '_positions']);
+      if (activeReservations.length >= Number(state.max_open_positions) ||
+          activeReservations.filter(row => row.strategy === strategy).length >= strategyCap) return false;
+      activeReservations.push({ strategy, clientOrderId });
       return true;
     },
     async releaseGuardedAutoEntry({ clientOrderId }) {
-      if (activeReservation !== clientOrderId) return false;
-      activeReservation = null;
+      const index = activeReservations.findIndex(row => row.clientOrderId === clientOrderId);
+      if (index < 0) return false;
+      activeReservations.splice(index, 1);
       return true;
     },
-    get activeReservation() { return activeReservation; }
+    get activeReservation() { return activeReservations[0]?.clientOrderId ?? null; },
+    get activeReservations() { return [...activeReservations]; },
+    get logs() { return [...logs]; }
   };
   const exchange = {
     orders: [{ id: 11, symbol: 'XAUTUSD' }],
@@ -95,15 +102,24 @@ test('Guarded Auto accepts verified Testnet symbols and all four enabled strateg
   }), /GUARDED_SYMBOL_NOT_ALLOWED/);
 });
 
-test('two concurrent Momentum/Scalping entries yield exactly one global reservation', async () => {
-  const { auto } = fixtures();
-  const inputs = [
-    { strategy: 'MOMENTUM', symbol: 'XAUTUSD', stage: 'CONFIRMED', clientOrderId: 'mom-1' },
-    { strategy: 'SCALPING', symbol: 'PAXGUSD', stage: 'CONFIRMED', clientOrderId: 'scalp-1' }
-  ];
-  const results = await Promise.allSettled(inputs.map(input => auto.reserve(input)));
-  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
-  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+test('Guarded Auto honors four database slots per strategy and the sixteen-position global cap', async () => {
+  const { auto, db } = fixtures();
+  const symbols = { MOMENTUM: 'BTCUSD', SCALPING: 'LINKUSD', GRID: 'AVAXUSD', OPTIONS: 'C-BTC-90000-010127' };
+  for (const strategy of ['MOMENTUM', 'SCALPING', 'GRID', 'OPTIONS']) {
+    for (let index = 1; index <= 4; index += 1) {
+      await auto.reserve({
+        strategy, symbol: symbols[strategy], stage: 'CONFIRMED',
+        clientOrderId: strategy + '-' + index
+      });
+    }
+    await assert.rejects(auto.reserve({
+      strategy, symbol: symbols[strategy], stage: 'CONFIRMED',
+      clientOrderId: strategy + '-5'
+    }), /GUARDED_GLOBAL_POSITION_SLOT_UNAVAILABLE/);
+  }
+  assert.equal(db.activeReservations.length, 16);
+  assert.equal(db.logs.at(-1).details.globalPositionCap, 16);
+  assert.equal(db.logs.at(-1).details.strategyPositionCap, 4);
 });
 
 test('unknown exchange minimum is rejected instead of guessed', () => {
