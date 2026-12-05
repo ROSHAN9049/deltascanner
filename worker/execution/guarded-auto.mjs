@@ -21,17 +21,50 @@ export function normalizeEmergencyStopStrategy(value) {
 
 export function resolveExchangeMinimumOrderSize(product) {
   const raw = product?.minimum_order_size ?? product?.min_order_size ?? product?.product_specs?.minimum_order_size;
-  const minimum = raw === undefined || raw === null || raw === '' ? null : Number(raw);
+  const onlyReduceOnly = product?.only_reduce_only_orders_allowed ??
+    product?.product_specs?.only_reduce_only_orders_allowed;
+  // Delta's Futures order API accepts whole-number contract sizes. Some
+  // perpetual product responses omit minimum_order_size; for an independently
+  // verified LIVE/operational, order-enabled perpetual, one contract is the
+  // conservative minimum. Never infer this for Options, expired, or reduce-only products.
+  const verifiedPerpetual = String(product?.contract_type || '').toLowerCase() === 'perpetual_futures' &&
+    Number.isSafeInteger(Number(product?.id ?? product?.product_id)) &&
+    Number(product?.id ?? product?.product_id) > 0 &&
+    String(product?.state || '').toLowerCase() === 'live' &&
+    String(product?.trading_status || '').toLowerCase() === 'operational' &&
+    onlyReduceOnly === false;
+  const minimum = raw === undefined || raw === null || raw === ''
+    ? (verifiedPerpetual ? 1 : null)
+    : Number(raw);
   if (!Number.isSafeInteger(minimum) || minimum < 1) {
     throw new Error('GUARDED_EXCHANGE_MINIMUM_SIZE_UNKNOWN');
   }
   return minimum;
 }
 
-export function assertExactMinimumQuantity(quantity, minimum) {
-  const qty = Number(quantity), min = Number(minimum);
-  if (!Number.isSafeInteger(min) || min < 1 || !Number.isSafeInteger(qty) || qty !== min) {
-    throw new Error('GUARDED_QUANTITY_MUST_EQUAL_EXCHANGE_MINIMUM');
+export function resolveExchangeOrderSizeIncrement(product) {
+  const raw = product?.order_size_increment ?? product?.size_increment ??
+    product?.product_specs?.order_size_increment;
+  const verifiedPerpetual = String(product?.contract_type || '').toLowerCase() === 'perpetual_futures' &&
+    Number.isSafeInteger(Number(product?.id ?? product?.product_id)) &&
+    Number(product?.id ?? product?.product_id) > 0 &&
+    String(product?.state || '').toLowerCase() === 'live' &&
+    String(product?.trading_status || '').toLowerCase() === 'operational';
+  const increment = raw === undefined || raw === null || raw === ''
+    ? (verifiedPerpetual ? 1 : null)
+    : Number(raw);
+  if (!Number.isSafeInteger(increment) || increment < 1) {
+    throw new Error('GUARDED_EXCHANGE_SIZE_INCREMENT_UNKNOWN');
+  }
+  return increment;
+}
+
+export function assertExchangeOrderQuantity(quantity, minimum, increment = 1) {
+  const qty = Number(quantity), min = Number(minimum), step = Number(increment);
+  if (!Number.isSafeInteger(min) || min < 1 ||
+      !Number.isSafeInteger(step) || step < 1 ||
+      !Number.isSafeInteger(qty) || qty < min || (qty - min) % step !== 0) {
+    throw new Error('GUARDED_QUANTITY_BELOW_MINIMUM_OR_INVALID_INCREMENT');
   }
   return qty;
 }
