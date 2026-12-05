@@ -168,17 +168,27 @@ export async function releaseGuardedAutoEntry({ clientOrderId, state = 'RELEASED
     (result && typeof result === 'object' && result.release_guarded_auto_entry === true);
 }
 
-// Persist only warnings/errors and explicit successful trade lifecycle events.
-// Heartbeats, polling, diagnostics and ordinary INFO/DEBUG remain console-only.
+// Persist warnings/errors, successful trade lifecycle events, and a compact
+// Options auto-trigger heartbeat no more than once every 120 seconds. The
+// dashboard health window is 150 seconds; this keeps the heartbeat fresh
+// without turning every poll tick into a database write. Other polling,
+// diagnostics and ordinary INFO/DEBUG remain console-only.
+let lastOptionsAutoTriggerHeartbeatPersistedAt = 0;
 export async function log(level, message, data) {
   const normalized = String(level || '').trim().toUpperCase();
   const text = String(message || '');
   const isImportantSeverity = ['WARN', 'WARNING', 'ERROR', 'FATAL'].includes(normalized);
   const isWorkerHeartbeat = normalized === 'INFO' && text.includes('Worker heartbeat scan');
+  const isOptionsAutoTriggerHeartbeat = normalized === 'INFO' &&
+    text === '[AUTO-TRIGGER] Worker heartbeat' &&
+    Date.now() - lastOptionsAutoTriggerHeartbeatPersistedAt >= 120_000;
   const isSuccessfulTrade = normalized === 'INFO' && (
     data?.tradeSuccess === true ||
     /\b(TRADE_EXECUTED|TRADE_CLOSED|POSITION_OPENED|POSITION_CLOSED|ORDER_FILLED|FILL_CONFIRMED)\b/i.test(text)
   );
-  if (!isImportantSeverity && !isSuccessfulTrade && !isWorkerHeartbeat) return;
-  try { await insert('dd_engine_logs', { level: normalized || 'ERROR', message, data: data || null }); } catch {}
+  if (!isImportantSeverity && !isSuccessfulTrade && !isWorkerHeartbeat && !isOptionsAutoTriggerHeartbeat) return;
+  try {
+    await insert('dd_engine_logs', { level: normalized || 'ERROR', message, data: data || null });
+    if (isOptionsAutoTriggerHeartbeat) lastOptionsAutoTriggerHeartbeatPersistedAt = Date.now();
+  } catch {}
 }
