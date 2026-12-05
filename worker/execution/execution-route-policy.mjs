@@ -32,11 +32,17 @@ export function isValidDeltaTestnetPerpetualProduct(product) {
   const id = Number(product?.id ?? product?.product_id);
   const onlyReduceOnly = product?.only_reduce_only_orders_allowed ??
     product?.product_specs?.only_reduce_only_orders_allowed;
+  // Delta's REST payloads may encode this boolean as JSON false or as the
+  // equivalent string/number in environment-specific catalog responses.
+  // Accept only explicit false representations; missing/null remains blocked.
+  const explicitlyOrderEnabled = onlyReduceOnly === false ||
+    (typeof onlyReduceOnly === 'string' && onlyReduceOnly.trim().toLowerCase() === 'false') ||
+    onlyReduceOnly === 0 || onlyReduceOnly === '0';
   return Boolean(symbol) && Number.isSafeInteger(id) && id > 0 &&
-    String(product?.contract_type || '').toLowerCase() === 'perpetual_futures' &&
-    String(product?.state || '').toLowerCase() === 'live' &&
-    String(product?.trading_status || '').toLowerCase() === 'operational' &&
-    onlyReduceOnly === false;
+    String(product?.contract_type || '').trim().toLowerCase() === 'perpetual_futures' &&
+    String(product?.state || '').trim().toLowerCase() === 'live' &&
+    String(product?.trading_status || '').trim().toLowerCase() === 'operational' &&
+    explicitlyOrderEnabled;
 }
 
 export function replaceVerifiedDeltaTestnetFutureProducts(products = []) {
