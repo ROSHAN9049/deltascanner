@@ -85,6 +85,13 @@ test('Testnet route requires exact allowlisted, live operational and non-reduce-
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, trading_status: 'suspended' }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: true }), false);
   assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: undefined }), false);
+  assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: 'false' }), true);
+  assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: 0 }), true);
+  assert.equal(isEligibleDeltaTestnetPerpetualProduct({ ...valid, only_reduce_only_orders_allowed: 'true' }), false);
+  assert.equal(isEligibleDeltaTestnetPerpetualProduct({
+    ...valid, only_reduce_only_orders_allowed: undefined,
+    product_specs: { only_reduce_only_orders_allowed: 'false' }
+  }), true);
 });
 
 test('dynamic Testnet catalogue admits newly listed live operational perpetuals only after metadata verification', () => {
