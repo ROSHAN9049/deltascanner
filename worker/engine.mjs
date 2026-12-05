@@ -269,7 +269,7 @@ export class DeltaEngine {
   constructor() {
     this.adapter = new DeltaAdapter();
     this.guardedAuto = createGuardedAuto({ database: db, executor: deltaExecutor, env: process.env, log: (level, message, details) => this.log(level, message, details) });
-    console.log('[GuardedAuto] module loaded; strategies=MOMENTUM,SCALPING; symbols=XAUTUSD,PAXGUSD; globalPositionCap=1; signalStage=CONFIRMED_ONLY');
+    console.log('[GuardedAuto] module loaded; strategies=MOMENTUM,SCALPING,GRID,OPTIONS; symbols=verified Delta Testnet allowlist; positionCaps=dd_settings; signalStage=CONFIRMED_ONLY');
     this.guardedEstopInFlight = null;
     this.guardedEstopCompleted = false;
     this.lastGridEntrySafety = null;
@@ -5699,9 +5699,17 @@ export class DeltaEngine {
         enabled: settings.guarded_auto_enabled === true,
         momentumEnabled: settings.momentum_enabled === true,
         scalpingEnabled: settings.scalping_enabled === true,
+        gridEnabled: settings.grid_enabled === true,
+        optionsEnabled: settings.options_enabled === true,
         emergencyStop: settings.guarded_estop_active === true || settings.emergency_stop === true,
-        globalPositionCap: 1,
-        allowedSymbols: ['XAUTUSD', 'PAXGUSD'],
+        globalPositionCap: Number(settings.max_open_positions) || null,
+        strategyPositionCaps: {
+          MOMENTUM: Number(settings.max_momentum_positions) || null,
+          SCALPING: Number(settings.max_scalping_positions) || null,
+          GRID: Number(settings.max_grid_positions) || null,
+          OPTIONS: Number(settings.max_options_positions) || null
+        },
+        allowedSymbols: [...DELTA_TESTNET_FUTURES_ALLOWLIST],
         signalStage: 'CONFIRMED_ONLY'
       }
     });
