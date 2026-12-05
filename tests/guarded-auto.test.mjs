@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {
   createGuardedAuto,
   normalizeEmergencyStopStrategy,
-  assertExactMinimumQuantity,
+  assertExchangeOrderQuantity,
   assertKnownMargin,
   assertAttachedBracket,
   buildGuardedEntryBracketFields,
   verifyAttachedBracketOrEmergencyClose,
-  resolveExchangeMinimumOrderSize
+  resolveExchangeMinimumOrderSize,
+  resolveExchangeOrderSizeIncrement
 } from '../worker/execution/guarded-auto.mjs';
 
 
@@ -122,15 +123,25 @@ test('Guarded Auto honors four database slots per strategy and the sixteen-posit
   assert.equal(db.logs.at(-1).details.strategyPositionCap, 4);
 });
 
-test('unknown exchange minimum is rejected instead of guessed', () => {
+test('unknown exchange minimum remains blocked unless a LIVE operational perpetual proves integer contract sizing', () => {
   assert.throws(() => resolveExchangeMinimumOrderSize({ id: 9001, tick_size: '0.1' }), /GUARDED_EXCHANGE_MINIMUM_SIZE_UNKNOWN/);
   assert.equal(resolveExchangeMinimumOrderSize({ minimum_order_size: 1 }), 1);
+  const verified = {
+    id: 9001, contract_type: 'perpetual_futures', state: 'live',
+    trading_status: 'operational', only_reduce_only_orders_allowed: false
+  };
+  assert.equal(resolveExchangeMinimumOrderSize(verified), 1);
+  assert.equal(resolveExchangeOrderSizeIncrement(verified), 1);
+  assert.throws(() => resolveExchangeMinimumOrderSize({ ...verified, only_reduce_only_orders_allowed: true }), /GUARDED_EXCHANGE_MINIMUM_SIZE_UNKNOWN/);
 });
 
-test('quantity above or below exchange minimum is rejected', () => {
-  assert.equal(assertExactMinimumQuantity(1, 1), 1);
-  assert.throws(() => assertExactMinimumQuantity(2, 1), /GUARDED_QUANTITY_MUST_EQUAL_EXCHANGE_MINIMUM/);
-  assert.throws(() => assertExactMinimumQuantity(0, 1), /GUARDED_QUANTITY_MUST_EQUAL_EXCHANGE_MINIMUM/);
+test('valid integer contract quantities at or above the exchange minimum are accepted', () => {
+  assert.equal(assertExchangeOrderQuantity(1, 1, 1), 1);
+  assert.equal(assertExchangeOrderQuantity(67, 1, 1), 67);
+  assert.equal(assertExchangeOrderQuantity(10, 2, 2), 10);
+  assert.throws(() => assertExchangeOrderQuantity(0, 1, 1), /GUARDED_QUANTITY_BELOW_MINIMUM_OR_INVALID_INCREMENT/);
+  assert.throws(() => assertExchangeOrderQuantity(3, 2, 2), /GUARDED_QUANTITY_BELOW_MINIMUM_OR_INVALID_INCREMENT/);
+  assert.throws(() => assertExchangeOrderQuantity(1.5, 1, 1), /GUARDED_QUANTITY_BELOW_MINIMUM_OR_INVALID_INCREMENT/);
 });
 
 test('missing and stale margin are rejected', () => {
