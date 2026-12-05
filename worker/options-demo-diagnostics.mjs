@@ -64,8 +64,10 @@ export async function runOptionsDemoCredentialDiagnostic({
   const mode = clean(env.OPTIONS_EXECUTION_MODE).toLowerCase();
   if (mode !== 'demo') return { skipped: true, reason: 'OPTIONS_EXECUTION_MODE is not demo' };
 
-  const rawKey = String(env.DELTA_DEMO_API_KEY ?? '');
-  const rawSecret = String(env.DELTA_DEMO_API_SECRET ?? '');
+  const keyEnvName = clean(env.DELTA_DEMO_API_KEY) ? 'DELTA_DEMO_API_KEY' : 'DELTA_TESTNET_API_KEY';
+  const secretEnvName = clean(env.DELTA_DEMO_API_SECRET) ? 'DELTA_DEMO_API_SECRET' : 'DELTA_TESTNET_API_SECRET';
+  const rawKey = String(env[keyEnvName] ?? '');
+  const rawSecret = String(env[secretEnvName] ?? '');
   const apiKey = rawKey.trim();
   const apiSecret = rawSecret.trim();
   const apiKeyConfigured = apiKey.length > 0;
@@ -84,8 +86,8 @@ export async function runOptionsDemoCredentialDiagnostic({
 
   const report = {
     environment: 'DELTA_DEMO',
-    keyEnvName: 'DELTA_DEMO_API_KEY',
-    secretEnvName: 'DELTA_DEMO_API_SECRET',
+    keyEnvName,
+    secretEnvName,
     demoApiKeyConfigured: apiKeyConfigured,
     demoApiSecretConfigured: apiSecretConfigured,
     demoCredentialsConfigured: apiKeyConfigured && apiSecretConfigured,

@@ -70,3 +70,28 @@ test('Demo credential diagnostic flags missing or whitespace-padded values witho
   assert.equal(result.deltaErrorCode, 'demo_credentials_missing');
   assert.equal(JSON.stringify(logs).includes('"secret\\n"'), false);
 });
+
+
+test('Demo credential diagnostic accepts the existing Delta Testnet key pair as fallback', async () => {
+  const env = {
+    OPTIONS_EXECUTION_MODE: 'demo',
+    DELTA_EXECUTION_MODE: 'testnet',
+    DELTA_ENVIRONMENT: 'TESTNET',
+    DELTA_TESTNET_REST_BASE: 'https://cdn-ind.testnet.deltaex.org',
+    DELTA_TESTNET_API_KEY: 'testnet-key-1234567890',
+    DELTA_TESTNET_API_SECRET: 'testnet-secret-1234567890'
+  };
+  const result = await runOptionsDemoCredentialDiagnostic({
+    env,
+    now: () => 1_800_000_000_000,
+    fetchImpl: async url => String(url).includes('api.ipify.org')
+      ? { ok: true, status: 200, async text() { return '{"ip":"203.0.113.10"}'; } }
+      : { ok: true, status: 200, async text() { return '{"success":true,"result":[]}'; } },
+    logger: async () => {}
+  });
+  assert.equal(result.keyEnvName, 'DELTA_TESTNET_API_KEY');
+  assert.equal(result.secretEnvName, 'DELTA_TESTNET_API_SECRET');
+  assert.equal(result.demoApiKeyConfigured, true);
+  assert.equal(result.demoApiSecretConfigured, true);
+  assert.equal(result.signedAuthPassed, true);
+});

@@ -8,7 +8,7 @@ import {
 } from './options-execution-lock.mjs';
 import { runOptionsDemoCredentialDiagnostic } from './options-demo-diagnostics.mjs';
 
-const DEFAULT_API_ORIGIN = 'https://deltascanner-api-v2.hostless.app';
+const DEFAULT_API_ORIGIN = 'https://dd-scanner-api-01.hostless.app';
 export const OPTIONS_AUTO_TRIGGER_INTERVAL_MS = 60_000;
 const MAX_CANDIDATE_AGE_MS = 5 * 60_000;
 const OPTION_STRATEGIES = new Set(['OPTIONS_BUY', 'OPTIONS_SELL']);
